@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pro Stock Dashboard</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-dark: #1e40af;
+            --success: #10b981;
+            --danger: #ef4444;
+            --bg: #f3f4f6;
+            --card-bg: #ffffff;
+            --text-main: #1f2937;
+            --text-muted: #6b7280;
+            --border: #e5e7eb;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg);
+            color: var(--text-main);
+            margin: 0;
+            padding: 0;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* --- LAYOUT --- */
+        .navbar {
+            background: var(--card-bg);
+            padding: 1rem 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid var(--border);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        .logo {
+            font-size: 1.25rem;
+            font-weight: 700;
+            color: var(--text-main);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .logo i { color: var(--primary); }
+
+        .container {
+            max-width: 1400px;
+            margin: 2rem auto;
+            padding: 0 2rem;
+            display: grid;
+            grid-template-columns: 3fr 1fr; /* Main Content | Sidebar */
+            gap: 2rem;
+        }
+
+        /* --- BUTTONS --- */
+        .btn {
+            padding: 0.6rem 1.2rem;
+            border-radius: 8px;
+            font-weight: 500;
+            cursor: pointer;
+            border: none;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.9rem;
+        }
+
+        .btn-primary {
+            background-color: var(--primary);
+            color: white;
+            box-shadow: 0 4px 6px -1px rgba(37, 99, 235, 0.2);
+        }
+        .btn-primary:hover { background-color: var(--primary-dark); transform: translateY(-1px); }
+        .btn-primary:disabled { opacity: 0.7; cursor: not-allowed; }
+
+        .btn-danger {
+            background-color: white;
+            color: var(--danger);
+            border: 1px solid var(--border);
+        }
+        .btn-danger:hover { background-color: #fef2f2; border-color: var(--danger); }
+
+        /* --- STATS CARDS --- */
+        .stats-grid {
+            grid-column: 1 / -1; /* Span full width */
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+            gap: 1.5rem;
+            margin-bottom: 1rem;
+        }
+
+        .stat-card {
+            background: var(--card-bg);
+            padding: 1.5rem;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+        }
+
+        .stat-title { font-size: 0.85rem; color: var(--text-muted); font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
+        .stat-value { font-size: 1.75rem; font-weight: 700; margin-top: 0.5rem; color: var(--text-main); }
+        
+        .text-green { color: var(--success); }
+        .text-red { color: var(--danger); }
+
+        /* --- MAIN TABLE --- */
+        .table-card {
+            background: var(--card-bg);
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+            overflow: hidden;
+            grid-column: 1 / 2;
+        }
+
+        .table-header {
+            padding: 1.5rem;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .table-header h2 { margin: 0; font-size: 1.1rem; }
+
+        table { width: 100%; border-collapse: collapse; }
+        th, td { padding: 1rem 1.5rem; text-align: left; border-bottom: 1px solid var(--border); font-size: 0.95rem; }
+        th { background-color: #f9fafb; color: var(--text-muted); font-weight: 600; text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em; }
+        tr:last-child td { border-bottom: none; }
+        tr:hover { background-color: #f9fafb; }
+
+        .stock-name { font-weight: 600; color: var(--text-main); }
+        .stock-sub { font-size: 0.8rem; color: var(--text-muted); }
+
+        /* --- SIDEBAR (Upload & Chart) --- */
+        .sidebar {
+            display: flex;
+            flex-direction: column;
+            gap: 2rem;
+        }
+
+        .upload-zone {
+            background: white;
+            border: 2px dashed var(--border);
+            border-radius: 12px;
+            padding: 2rem;
+            text-align: center;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        .upload-zone:hover, .upload-zone.dragover { border-color: var(--primary); background: #eff6ff; }
+        .upload-icon { font-size: 2rem; color: var(--primary); margin-bottom: 1rem; }
+        .upload-text { font-size: 0.9rem; color: var(--text-muted); margin-bottom: 1rem; }
+
+        .chart-card {
+            background: var(--card-bg);
+            padding: 1.5rem;
+            border-radius: 12px;
+            border: 1px solid var(--border);
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+        }
+
+        /* --- TOAST NOTIFICATIONS --- */
+        .toast-container {
+            position: fixed;
+            top: 1rem;
+            right: 1rem;
+            z-index: 1000;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .toast {
+            background: white;
+            padding: 1rem 1.5rem;
+            border-radius: 8px;
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+            border-left: 4px solid var(--primary);
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 300px;
+            animation: slideIn 0.3s ease-out;
+            opacity: 0; /* Hidden by default */
+            transform: translateX(100%);
+            transition: all 0.3s;
+        }
+        .toast.show { opacity: 1; transform: translateX(0); }
+        .toast i { font-size: 1.2rem; }
+        .toast-success { border-color: var(--success); }
+        .toast-success i { color: var(--success); }
+        .toast-error { border-color: var(--danger); }
+        .toast-error i { color: var(--danger); }
+
+        /* Utilities */
+        .spin { animation: spin 1s linear infinite; }
+        @keyframes spin { 100% { transform: rotate(360deg); } }
+        @keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
+
+        /* Responsive */
+        @media (max-width: 1024px) {
+            .container { grid-template-columns: 1fr; }
+            .sidebar { flex-direction: row; }
+            .upload-zone, .chart-card { flex: 1; }
+        }
+        @media (max-width: 768px) {
+            .sidebar { flex-direction: column; }
+            .stats-grid { grid-template-columns: 1fr 1fr; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="toast-container" class="toast-container"></div>
+
+    <nav class="navbar">
+        <div class="logo">
+            <i class="fa-solid fa-chart-line"></i>
+            StockFolio <span style="font-weight: 400; color: var(--text-muted); font-size: 0.9em;">Pro</span>
+        </div>
+        <div style="display: flex; gap: 10px;">
+            <button class="btn btn-primary" id="updateBtn" onclick="manualUpdate()">
+                <i class="fa-solid fa-arrows-rotate" id="updateIcon"></i> Refresh Prices
+            </button>
+            <button class="btn btn-danger" onclick="clearPortfolio()">
+                <i class="fa-regular fa-trash-can"></i> Clear
+            </button>
+        </div>
+    </nav>
+
+    <div class="container">
+        
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-title">Total Invested</div>
+                <div class="stat-value" id="total-invested">₹0.00</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-title">Current Value</div>
+                <div class="stat-value" id="current-value">₹0.00</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-title">Total P&L</div>
+                <div class="stat-value" id="total-profit">₹0.00</div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-title">Today's P&L</div>
+                <div class="stat-value" id="day-pnl">₹0.00</div>
+            </div>
+        </div>
+
+        <div class="table-card">
+            <div class="table-header">
+                <h2>Holdings</h2>
+                <span style="font-size: 0.85rem; color: var(--text-muted);">Real-time Updates</span>
+            </div>
+            <div style="overflow-x: auto;">
+                <table id="portfolio-table">
+                    <thead>
+                        <tr>
+                            <th>Instrument</th>
+                            <th>Qty</th>
+                            <th>Avg. Cost</th>
+                            <th>LTP</th>
+                            <th>Cur. Val</th>
+                            <th>Day's P&L</th>
+                            <th>Net P&L</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-body">
+                        </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="sidebar">
+            
+            <div class="upload-zone" id="drop-zone" onclick="document.getElementById('fileInput').click()">
+                <div class="upload-icon"><i class="fa-solid fa-cloud-arrow-up"></i></div>
+                <h3 style="margin: 0; font-size: 1rem;">Import Portfolio</h3>
+                <p class="upload-text">Drag & drop CSV, Excel, or PDF</p>
+                <input type="file" id="fileInput" style="display: none;" onchange="handleFiles(this.files)">
+            </div>
+
+            <div class="chart-card">
+                <h3 style="margin: 0 0 1rem 0; font-size: 1rem;">Allocation</h3>
+                <canvas id="portfolioChart"></canvas>
+            </div>
+        </div>
+
+    </div>
+
+    <script>
+        let myChart = null;
+
+        // --- TOAST NOTIFICATION SYSTEM ---
+        function showToast(message, type = 'normal') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            toast.className = `toast ${type === 'success' ? 'toast-success' : type === 'error' ? 'toast-error' : ''}`;
+            
+            let icon = 'fa-info-circle';
+            if (type === 'success') icon = 'fa-check-circle';
+            if (type === 'error') icon = 'fa-exclamation-circle';
+            if (type === 'loading') icon = 'fa-spinner fa-spin';
+
+            toast.innerHTML = `<i class="fa-solid ${icon}"></i> <span>${message}</span>`;
+            container.appendChild(toast);
+
+            // Animation trigger
+            setTimeout(() => toast.classList.add('show'), 10);
+
+            // Auto remove
+            setTimeout(() => {
+                toast.classList.remove('show');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        // --- DRAG & DROP ---
+        const dropZone = document.getElementById('drop-zone');
+        dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+        dropZone.addEventListener('dragleave', () => { dropZone.classList.remove('dragover'); });
+        dropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dropZone.classList.remove('dragover');
+            if (e.dataTransfer.files.length > 0) handleFiles(e.dataTransfer.files);
+        });
+
+        async function handleFiles(files) {
+            const file = files[0];
+            if (!file) return;
+
+            showToast("Reading file...", "loading");
+            const formData = new FormData();
+            formData.append("file", file);
+
+            try {
+                // 1. Upload
+                const response = await fetch('http://127.0.0.1:8000/upload', { method: 'POST', body: formData });
+                const result = await response.json();
+                
+                showToast("File imported! Fetching prices...", "success");
+                
+                // 2. Show Data Immediately
+                await fetchPortfolio();
+                
+                // 3. Trigger Price Update
+                updatePricesInternal();
+
+            } catch { 
+                showToast("Failed to upload file.", "error");
+            }
+        }
+
+        async function manualUpdate() {
+            updatePricesInternal(true);
+        }
+
+        async function updatePricesInternal(manual = false) {
+            const icon = document.getElementById('updateIcon');
+            icon.classList.add('spin'); // Spin the icon
+            
+            if(manual) showToast("Updating market data...", "loading");
+
+            try {
+                await fetch('http://127.0.0.1:8000/update-prices', { method: 'POST' });
+                await fetchPortfolio();
+                if(manual) showToast("Prices updated successfully!", "success");
+            } catch {
+                showToast("Error updating prices", "error");
+            } finally {
+                icon.classList.remove('spin'); // Stop spin
+            }
+        }
+
+        async function clearPortfolio() {
+            if (!confirm("Are you sure you want to clear your portfolio?")) return;
+            await fetch('http://127.0.0.1:8000/reset', { method: 'POST' });
+            fetchPortfolio();
+            showToast("Portfolio cleared", "normal");
+        }
+
+        function formatMoney(amount) {
+            return "₹" + amount.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+        }
+
+        function formatPct(val) {
+            return val.toFixed(2) + "%";
+        }
+
+        function colorClass(val) {
+            return val >= 0 ? "text-green" : "text-red";
+        }
+
+        async function fetchPortfolio() {
+            try {
+                const res = await fetch('http://127.0.0.1:8000/portfolio');
+                const data = await res.json();
+
+                document.getElementById('total-invested').innerText = formatMoney(data.total_invested);
+                document.getElementById('current-value').innerText = formatMoney(data.current_value);
+                
+                const plEl = document.getElementById('total-profit');
+                plEl.innerText = formatMoney(data.total_profit);
+                plEl.className = `stat-value ${colorClass(data.total_profit)}`;
+
+                const dayEl = document.getElementById('day-pnl');
+                dayEl.innerText = formatMoney(data.total_day_pnl);
+                dayEl.className = `stat-value ${colorClass(data.total_day_pnl)}`;
+
+                const tbody = document.getElementById('table-body');
+                tbody.innerHTML = "";
+                
+                const labels = [], values = [];
+
+                data.holdings.forEach(s => {
+                    labels.push(s.stock_symbol.replace('.NS',''));
+                    values.push(s.current_value);
+
+                    const ltpDisplay = s.live_price > 0 ? formatMoney(s.live_price) : '<span style="color:#9ca3af"><i class="fa-solid fa-spinner fa-spin"></i></span>';
+                    
+                    tbody.innerHTML += `<tr>
+                        <td>
+                            <div class="stock-name">${s.stock_symbol.replace('.NS','')}</div>
+                        </td>
+                        <td>${s.quantity}</td>
+                        <td>${formatMoney(s.avg_price)}</td>
+                        <td style="font-weight:600;">${ltpDisplay}</td>
+                        <td style="font-weight:600;">${formatMoney(s.current_value)}</td>
+                        
+                        <td class="${colorClass(s.day_pnl)}">
+                            ${formatMoney(s.day_pnl)} <br>
+                            <span style="font-size:0.75rem">${formatPct(s.day_pnl_pct)}</span>
+                        </td>
+                        
+                        <td class="${colorClass(s.profit_loss)}">
+                            ${formatMoney(s.profit_loss)} <br>
+                            <span style="font-size:0.75rem">${formatPct(s.profit_loss_pct)}</span>
+                        </td>
+                    </tr>`;
+                });
+
+                renderChart(labels, values);
+            } catch (e) { console.error(e); }
+        }
+
+        function renderChart(labels, values) {
+            const ctx = document.getElementById('portfolioChart').getContext('2d');
+            if (myChart) myChart.destroy();
+            
+            myChart = new Chart(ctx, { 
+                type: 'doughnut', 
+                data: { 
+                    labels: labels, 
+                    datasets: [{ 
+                        data: values, 
+                        backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#6366f1'],
+                        borderWidth: 0 
+                    }] 
+                }, 
+                options: { 
+                    cutout: '70%',
+                    plugins: { 
+                        legend: { display: false } // Minimal look
+                    } 
+                } 
+            });
+        }
+
+        // Initial Load
+        fetchPortfolio();
+    </script>
+</body>
+</html>

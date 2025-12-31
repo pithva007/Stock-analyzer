@@ -1,0 +1,197 @@
+import pandas as pd
+import pdfplumber
+from sqlalchemy.orm import Session
+from models import Portfolio, Stock, User
+import re
+import io
+
+# --- CONFIGURATION ---
+USER_EMAIL = "my_portfolio@example.com"
+USER_NAME = "My Portfolio"
+
+# --- INTELLIGENCE LAYER ---
+COLUMN_DEFINITIONS = {
+    "symbol": [
+        "SYMBOL", "STOCK SYMBOL", "SCRIP", "COMPANY NAME", "ISIN", "SECURITY", 
+        "COMPANY NAME", "DESCRIPTION", "BENEFICIARY OWNERSHIP", "SCRIP NAME",
+        "INSTRUMENT", "STOCK NAME"  # 👈 Added "INSTRUMENT"
+    ],
+    "quantity": [
+        "QTY", "QUANTITY", "UNITS", "BALANCE", "HOLDING", "AVAILABLE QTY", 
+        "TOTAL QUANTITY", "TOTAL QTY"
+    ],
+    "price": [
+        "AVG. PRICE", "AVG PRICE", "AVG. COST", "BUY AVG", "BUY RATE",
+        "AVG TRADING PRICE", "AVERAGE PRICE", "AVG. BUY PRICE", "INVESTED VALUE",
+        "BUY RATE", "AVG COST"
+    ]
+}
+
+# EXACT MATCH MAPPING (For specific fixes)
+SYMBOL_MAP = {
+    "WAAREEENERGIESLIMITED": "WAAREEENER.NS",
+    "WAAREEENERGIES": "WAAREEENER.NS",
+    "ENVIROINFRAENGINEERSLIMITED": "EIEL.NS",
+    "ENVIROINFRA": "EIEL.NS",
+    "GALAPRECISIONENG": "GALAPREC.NS",
+    "EMCUREPHARMACEUTICALSL": "EMCURE.NS",
+    "EMCUREPHARM": "EMCURE.NS"
+}
+
+def get_main_user(db: Session):
+    user = db.query(User).filter(User.email == USER_EMAIL).first()
+    if not user:
+        user = User(name=USER_NAME, email=USER_EMAIL)
+        db.add(user)
+        db.commit()
+        db.refresh(user)
+    return user
+
+def clean_company_name(name):
+    if pd.isna(name) or str(name).lower() == 'nan': return "NAN"
+    
+    raw_name_upper = str(name).strip().upper()
+    
+    # Check Map first
+    for excel_name, yahoo_ticker in SYMBOL_MAP.items():
+        if excel_name in raw_name_upper: 
+            return yahoo_ticker
+
+    # Standard Cleaning
+    name = re.sub(r'\s(INDUSTR|LTD|INDIA|DEV|TECHNOLOGIE|MEDIA|EQ|LIMITED).*', '', raw_name_upper)
+    name = name.replace(" ", "").replace("..", ".")
+    
+    # Ensure it ends with .NS (for Yahoo Finance)
+    if not name.endswith(".NS") and not name.endswith(".BO") and len(name) < 15:
+        name += ".NS"
+    return name
+
+def find_header_and_map(df):
+    best_idx = -1
+    best_map = {}
+    max_matches = 0
+
+    # Scan first 60 rows
+    for idx, row in df.head(60).iterrows():
+        row_values = [str(val).strip().upper() for val in row.values if val is not None]
+        current_map = {}
+        matches = 0
+
+        # General Loop: Check all columns against definitions
+        for db_col, possible_names in COLUMN_DEFINITIONS.items():
+            for col_idx, cell_value in enumerate(row_values):
+                # Check if cell value contains our keyword (e.g. "INSTRUMENT" or "QTY")
+                if any(p in cell_value for p in possible_names):
+                    if db_col not in current_map: 
+                        current_map[db_col] = col_idx
+                        matches += 1
+                    break
+        
+        # We need at least Symbol and Qty to proceed
+        if "symbol" in current_map and "quantity" in current_map:
+            if matches > max_matches:
+                max_matches = matches
+                best_idx = idx
+                best_map = current_map
+
+    return best_idx, best_map
+
+# --- MAIN PROCESSING LOGIC ---
+async def process_file(file_content: bytes, filename: str, db: Session):
+    filename = filename.lower()
+    
+    user = get_main_user(db)
+    print(f"👤 Processing upload for: {user.name}")
+
+    # AUTO-WIPE
+    db.query(Portfolio).filter(Portfolio.user_id == user.id).delete()
+    db.commit()
+
+    df = None
+    try:
+        # SMART LOADER (Handles CSV masquerading as Excel)
+        if filename.endswith('.pdf'):
+            all_data = []
+            with pdfplumber.open(io.BytesIO(file_content)) as pdf:
+                for page in pdf.pages:
+                    table = page.extract_table({"vertical_strategy": "text", "horizontal_strategy": "text"})
+                    if table: all_data.extend(table)
+            if all_data: df = pd.DataFrame(all_data)
+        else:
+            try:
+                # Try reading as Excel first
+                df = pd.read_excel(io.BytesIO(file_content), header=None)
+            except Exception:
+                # If Excel fails, assume it's a CSV (Text file)
+                print("⚠️ Excel read failed. Retrying as CSV...")
+                try:
+                    df = pd.read_csv(io.BytesIO(file_content), header=None)
+                except Exception as e:
+                    return f"Error reading CSV: {str(e)}"
+            
+    except Exception as e:
+        return f"Error reading file: {str(e)}"
+
+    if df is None or df.empty: return "Could not extract data."
+
+    header_idx, col_map = find_header_and_map(df)
+    if header_idx == -1: return "Could not find headers (Symbol/Qty). Found columns: " + str(df.iloc[0].values)
+
+    count = 0
+    data_rows = df.iloc[header_idx + 1:]
+
+    for idx, row in data_rows.iterrows():
+        try:
+            if max(col_map.values()) >= len(row): continue
+            
+            def get_val(key):
+                if key not in col_map: return 0
+                val = row[col_map[key]] if filename.endswith('.pdf') else row.iloc[col_map[key]]
+                return val
+
+            raw_symbol = get_val("symbol")
+            if pd.isna(raw_symbol): continue
+            
+            raw_symbol_str = str(raw_symbol).upper().strip()
+            
+            # KILL SWITCH (Ignore P&L Headers)
+            if "RKSV" in raw_symbol_str or "BROKING" in raw_symbol_str or "TRANSITION" in raw_symbol_str:
+                continue
+
+            raw_qty = get_val("quantity")
+            raw_price = get_val("price")
+
+            if raw_symbol_str == "": continue
+            
+            symbol_str = clean_company_name(raw_symbol_str)
+            
+            # Ignore Junk
+            if len(symbol_str) > 20: continue 
+            if any(x in symbol_str for x in ["TOTAL", "EQUITY", "PAGE", "DATE", "GRAND", "NAN", "NULL"]): continue
+
+            # Clean Numbers
+            def clean_num(n):
+                try: return float(str(n).replace(",", "").strip())
+                except: return 0.0
+
+            qty = clean_num(raw_qty)
+            price = clean_num(raw_price)
+
+            if qty <= 0: continue
+
+            stock = db.query(Stock).filter(Stock.symbol == symbol_str).first()
+            if not stock:
+                new_stock = Stock(symbol=symbol_str, company_name=raw_symbol_str, sector="Unknown")
+                db.add(new_stock)
+                db.commit()
+
+            new_portfolio = Portfolio(
+                user_id=user.id, stock_symbol=symbol_str, quantity=qty, avg_price=price
+            )
+            db.add(new_portfolio)
+            count += 1
+        except Exception:
+            continue
+
+    db.commit()
+    return f"Successfully loaded {count} stocks!"
