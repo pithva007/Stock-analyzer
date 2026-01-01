@@ -5,7 +5,7 @@ from database import get_db, engine
 from models import Base, Portfolio, Fundamental, User
 import math
 
-# Create DB if missing
+# Force DB Creation
 Base.metadata.create_all(bind=engine)
 
 try:
@@ -40,15 +40,11 @@ def safe_float(value):
 def home():
     return {"message": "System is Online 🟢"}
 
-# 🟢 BACK TO FAST UPLOAD (No Price Update Here)
 @app.post("/upload")
 async def upload_file(file: UploadFile = File(...), db: Session = Depends(get_db)):
     if not process_file: raise HTTPException(status_code=501, detail="Processor missing.")
-    
-    # Just save the file and return immediately
     content = await file.read()
     result_message = await process_file(content, file.filename, db)
-    
     return {"message": result_message}
 
 @app.post("/reset")
@@ -68,6 +64,8 @@ def trigger_price_update():
 
 @app.get("/portfolio")
 def get_my_portfolio(db: Session = Depends(get_db)):
+    # Fetch User & Portfolio Data
+    user = db.query(User).first()
     portfolio_items = db.query(Portfolio).all()
     
     holdings_data = []
@@ -76,7 +74,6 @@ def get_my_portfolio(db: Session = Depends(get_db)):
     total_day_pnl = 0.0
 
     for item in portfolio_items:
-        # Get live price if available, else 0
         fund = db.query(Fundamental).filter(Fundamental.stock_symbol == item.stock_symbol).first()
         live_price = safe_float(fund.current_price) if fund else 0.0
         prev_close = safe_float(fund.previous_close) if fund else 0.0
@@ -111,6 +108,8 @@ def get_my_portfolio(db: Session = Depends(get_db)):
         })
 
     return {
+        "user_name": user.name if user else "Guest", # 🟢 Sent to UI
+        "file_name": user.source_file if user else "No File", # 🟢 Sent to UI
         "total_invested": round(total_invested, 2),
         "current_value": round(total_current_value, 2),
         "total_profit": round(total_current_value - total_invested, 2),

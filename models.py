@@ -5,8 +5,9 @@ from database import Base
 class User(Base):
     __tablename__ = "users"
     id = Column(Integer, primary_key=True, index=True)
-    name = Column(String, index=True)
+    name = Column(String, index=True, default="Guest User") 
     email = Column(String, unique=True, index=True)
+    source_file = Column(String, default="No File") 
     portfolios = relationship("Portfolio", back_populates="owner")
 
 class Stock(Base):
@@ -30,5 +31,4 @@ class Fundamental(Base):
     id = Column(Integer, primary_key=True, index=True)
     stock_symbol = Column(String, unique=True, index=True)
     current_price = Column(Float, default=0.0)
-    # 🟢 NEW COLUMN FOR DAY P&L
     previous_close = Column(Float, default=0.0)

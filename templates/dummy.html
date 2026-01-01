@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Zenith Ultimate AI</title>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background-color: #f0f2f5; padding: 20px; }
+        .container { max-width: 900px; margin: 0 auto; }
+        
+        /* Header */
+        .header { text-align: center; margin-bottom: 30px; }
+        .header h1 { color: #1a1a1a; margin-bottom: 5px; }
+        .header p { color: #666; }
+
+        /* Card Style */
+        .card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); margin-bottom: 20px; }
+        
+        /* Search Box */
+        .input-group { display: flex; gap: 10px; }
+        input { flex: 1; padding: 12px; border: 1px solid #ddd; border-radius: 8px; outline: none; transition: 0.3s; }
+        input:focus { border-color: #007bff; box-shadow: 0 0 0 3px rgba(0,123,255,0.1); }
+        
+        /* Buttons */
+        .btn { padding: 12px 25px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; transition: 0.2s; }
+        .btn-primary { background: #007bff; color: white; }
+        .btn-primary:hover { background: #0056b3; }
+        
+        /* File Upload */
+        .upload-area { border: 2px dashed #cbd5e0; padding: 30px; text-align: center; border-radius: 10px; cursor: pointer; transition: 0.3s; }
+        .upload-area:hover { border-color: #007bff; background: #f8fbff; }
+        .upload-icon { font-size: 2em; margin-bottom: 10px; display: block; }
+
+        /* Results */
+        .badge { padding: 5px 10px; border-radius: 20px; font-size: 0.8em; font-weight: bold; color: white; }
+        .buy { background: #10b981; } .sell { background: #ef4444; } .wait { background: #f59e0b; }
+        
+        .grid-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 15px; margin: 20px 0; }
+        .stat-box { background: #f8fafc; padding: 10px; border-radius: 8px; text-align: center; }
+        .stat-label { font-size: 0.8em; color: #64748b; display: block; }
+        .stat-val { font-size: 1.1em; font-weight: bold; color: #1e293b; }
+
+        img { width: 100%; border-radius: 8px; border: 1px solid #eee; margin-top: 15px; }
+        
+        /* Bulk List */
+        .stock-item { border-bottom: 1px solid #eee; padding: 15px 0; display: flex; justify-content: space-between; align-items: center; }
+        .stock-item:last-child { border-bottom: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header">
+        <h1>🚀 Zenith Ultimate Processor</h1>
+        <p>AI-Powered Stock Analysis & Portfolio Screener</p>
+    </div>
+
+    <div class="card">
+        <h3>🔍 Live Analyzer</h3>
+        <div class="input-group">
+            <input type="text" id="ticker" placeholder="Enter Symbol (e.g. ZOMATO)">
+            <input type="number" id="buyPrice" placeholder="Buy Price (Optional)">
+            <button class="btn btn-primary" onclick="searchStock()">Analyze</button>
+        </div>
+    </div>
+
+    <div class="card">
+        <h3>📂 Bulk Portfolio Processor</h3>
+        <div class="upload-area" onclick="document.getElementById('fileInput').click()">
+            <span class="upload-icon">☁️</span>
+            <p><strong>Click to Upload CSV</strong></p>
+            <p style="font-size: 0.8em; color: #999;">(Columns: Symbol, BuyPrice)</p>
+        </div>
+        <input type="file" id="fileInput" hidden onchange="uploadFile()">
+    </div>
+
+    <div id="loading" style="display:none; text-align:center; padding: 20px;">
+        running complex algorithms... ⏳
+    </div>
+
+    <div id="resultsArea"></div>
+</div>
+
+<script>
+    // --- SINGLE SEARCH LOGIC ---
+    async function searchStock() {
+        const ticker = document.getElementById('ticker').value;
+        const price = document.getElementById('buyPrice').value;
+        if(!ticker) return alert("Enter a stock symbol!");
+        
+        showLoading(true);
+        const res = await fetch('/analyze', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({ticker, buy_price: price})
+        });
+        const data = await res.json();
+        showLoading(false);
+        
+        displayResult(data);
+    }
+
+    // --- BULK UPLOAD LOGIC ---
+    async function uploadFile() {
+        const file = document.getElementById('fileInput').files[0];
+        if(!file) return;
+
+        showLoading(true);
+        const formData = new FormData();
+        formData.append('file', file);
+
+        const res = await fetch('/upload', { method: 'POST', body: formData });
+        const data = await res.json();
+        showLoading(false);
+
+        // Clear previous results
+        document.getElementById('resultsArea').innerHTML = "";
+        
+        if(data.results) {
+            data.results.forEach(stock => displayResult(stock));
+        } else {
+            alert(data.error || "Processing failed");
+        }
+    }
+
+    // --- HELPER: DISPLAY CARD ---
+    function displayResult(data) {
+        if(data.error) return alert(data.error);
+
+        const color = data.action === 'BUY' ? 'buy' : data.action === 'SELL' ? 'sell' : 'wait';
+        
+        const html = `
+            <div class="card">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <h2 style="margin:0;">${data.symbol}</h2>
+                    <span class="badge ${color}">${data.action}</span>
+                </div>
+                
+                <div class="grid-stats">
+                    <div class="stat-box"><span class="stat-label">Current</span><span class="stat-val">${data.current_price}</span></div>
+                    <div class="stat-box"><span class="stat-label">AI Target</span><span class="stat-val">${data.ai_forecast}</span></div>
+                    <div class="stat-box"><span class="stat-label">P&L</span><span class="stat-val" style="color:${data.pnl.includes('+')?'green':'red'}">${data.pnl}</span></div>
+                    <div class="stat-box"><span class="stat-label">Rating</span><span class="stat-val">${data.fundamentals['Debt Health']}</span></div>
+                </div>
+
+                <div style="background:#f8f9fa; padding:10px; border-radius:5px; margin-top:10px; font-size:0.9em;">
+                    <strong>🧠 AI Verdict:</strong> ${data.sentiment} Sentiment. Stop Loss: <b>${data.stop_loss}</b>. Target: <b>${data.target}</b>
+                </div>
+
+                <details>
+                    <summary style="cursor:pointer; padding:10px 0; color:#007bff;">View Technical Chart 📉</summary>
+                    <img src="data:image/png;base64,${data.chart_image}">
+                </details>
+            </div>
+        `;
+        document.getElementById('resultsArea').insertAdjacentHTML('afterbegin', html);
+    }
+
+    function showLoading(show) {
+        document.getElementById('loading').style.display = show ? 'block' : 'none';
+    }
+</script>
+
+</body>
+</html>
