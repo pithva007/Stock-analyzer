@@ -3,146 +3,386 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Zenith Ultimate</title>
+    <title>Zenith Pro</title>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+
     <style>
-        body { font-family: 'Inter', sans-serif; background-color: #f3f4f6; }
-        .buy { background: #10b981; color: white; }
-        .sell { background: #ef4444; color: white; }
-        .wait { background: #f59e0b; color: white; }
+        :root { --primary: #3b82f6; --bg: #f1f5f9; --surface: #ffffff; --text: #0f172a; }
+        body { font-family: 'Plus Jakarta Sans', sans-serif; background: var(--bg); color: var(--text); }
+        
+        /* Glassmorphism Navbar */
+        .navbar { background: rgba(255, 255, 255, 0.85); backdrop-filter: blur(16px); border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; z-index: 50; }
+        
+        /* Cards */
+        .card { background: var(--surface); border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); transition: transform 0.2s; }
+        .card:hover { transform: translateY(-2px); box-shadow: 0 10px 15px -3px rgba(0,0,0,0.05); }
+        
+        /* Search Input */
+        .search-input { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 99px; padding: 0.6rem 1.2rem; outline: none; transition: 0.3s; width: 300px; }
+        .search-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(59,130,246,0.1); width: 320px; }
+        
+        /* Modal */
+        .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.4); backdrop-filter: blur(4px); z-index: 100; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.3s; }
+        .modal-overlay.active { display: flex; opacity: 1; }
+        .modal-content { background: white; width: 90%; max-width: 900px; max-height: 90vh; overflow-y: auto; border-radius: 20px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25); transform: scale(0.95); transition: transform 0.3s; }
+        .modal-overlay.active .modal-content { transform: scale(1); }
+
+        /* Tables & Tabs */
+        table { width: 100%; border-collapse: collapse; }
+        th { background: #f8fafc; color: #64748b; font-size: 0.75rem; text-transform: uppercase; padding: 1rem; text-align: left; font-weight: 700; }
+        td { padding: 1rem; border-bottom: 1px solid #f1f5f9; font-size: 0.9rem; }
+        .tab-btn { padding: 0.75rem 1.5rem; font-weight: 600; color: #64748b; border-bottom: 2px solid transparent; cursor: pointer; transition: 0.2s; }
+        .tab-btn:hover { color: var(--primary); }
+        .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
+        
+        /* Verdicts */
+        .buy { background: linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%); color: #14532d; border: 1px solid #86efac; }
+        .sell { background: linear-gradient(135deg, #fee2e2 0%, #fecaca 100%); color: #7f1d1d; border: 1px solid #fca5a5; }
+        .wait { background: linear-gradient(135deg, #fef9c3 0%, #fde047 100%); color: #713f12; border: 1px solid #fcd34d; }
+
+        .detail-row { display: none; } .detail-row.open { display: table-row; }
+        .tab-content { display: none; } .tab-content.active { display: block; }
+        
+        /* Fundamental Grid */
+        .fund-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
+        .fund-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; text-align: center; }
+        .fund-lbl { font-size: 0.7rem; color: #64748b; font-weight: 700; text-transform: uppercase; }
+        .fund-val { font-size: 0.95rem; font-weight: 800; color: #0f172a; margin-top: 4px; }
     </style>
 </head>
-<body class="p-6">
+<body>
 
-<div class="max-w-5xl mx-auto">
-    <h1 class="text-3xl font-extrabold text-center text-gray-800 mb-2">🚀 Zenith Ultimate Dashboard</h1>
-    
-    <div onclick="document.getElementById('file').click()" class="bg-white border-2 border-dashed border-gray-300 rounded-xl p-8 text-center cursor-pointer hover:bg-blue-50 transition">
-        <div class="text-4xl mb-2">📂</div>
-        <div id="uploadText" class="font-bold text-gray-700">Click to Upload Portfolio</div>
-        <input type="file" id="file" hidden onchange="handleUpload()">
-    </div>
-
-    <div id="actionArea" class="hidden text-right mt-4">
-        <button onclick="analyzeAll()" class="bg-gray-900 text-white px-6 py-2 rounded-lg font-bold hover:bg-black transition">
-            ⚡ Analyze All
-        </button>
-    </div>
-
-    <div id="stockList" class="mt-8 space-y-6"></div>
-</div>
-
-<script>
-    async function handleUpload() {
-        const file = document.getElementById('file').files[0];
-        if(!file) return;
-        const fd = new FormData(); fd.append('file', file);
-        document.getElementById('uploadText').innerText = "Processing... ⏳";
+    <nav class="navbar px-8 py-3 flex justify-between items-center">
+        <div class="flex items-center gap-3">
+            <div class="bg-blue-600 text-white w-8 h-8 rounded-lg flex items-center justify-center text-lg"><i class="fa-solid fa-layer-group"></i></div>
+            <div class="font-extrabold text-xl tracking-tight text-slate-800">ZenithPro <span class="text-blue-600">.AI</span></div>
+        </div>
         
-        try {
-            const res = await fetch('/upload', {method:'POST', body:fd});
-            const data = await res.json();
-            if(data.error) { alert(data.error); document.getElementById('uploadText').innerText = "Failed ❌"; }
-            else {
-                document.getElementById('uploadText').innerText = `✅ Loaded ${data.stocks.length} Stocks`;
-                document.getElementById('actionArea').classList.remove('hidden');
-                renderStocks(data.stocks);
-            }
-        } catch(e) { alert("Server Error"); }
-    }
+        <div class="relative">
+            <input type="text" id="searchInput" class="search-input pl-10" placeholder="Search any stock (e.g. TATASTEEL)..." onkeypress="handleSearch(event)">
+            <i class="fa-solid fa-search absolute left-4 top-3 text-slate-400"></i>
+        </div>
 
-    function renderStocks(stocks) {
-        const list = document.getElementById('stockList');
-        list.innerHTML = "";
-        stocks.forEach((s, i) => {
-            list.insertAdjacentHTML('beforeend', `
-                <div class="bg-white p-6 rounded-xl shadow-sm" id="card-${i}">
-                    <div class="flex justify-between items-center mb-4">
-                        <div>
-                            <h2 class="text-2xl font-bold text-gray-800">${s.symbol}</h2>
-                            <div class="text-sm text-gray-500">Qty: ${s.qty} • Avg: ₹${s.avg_price}</div>
-                        </div>
-                        <button class="btn-analyze bg-blue-600 text-white px-5 py-2 rounded-lg font-semibold hover:bg-blue-700" 
-                            onclick="analyze('${s.symbol}', ${s.avg_price}, 'card-${i}')">Analyze</button>
-                    </div>
-                    <div id="res-${i}" class="hidden mt-6 border-t pt-6"></div>
+        <div class="flex items-center gap-4">
+            <div class="text-right hidden md:block">
+                <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Market Status</div>
+                <div class="text-xs font-bold text-emerald-500 flex items-center justify-end gap-1"><span class="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span> LIVE</div>
+            </div>
+            <div class="w-10 h-10 bg-slate-100 rounded-full flex items-center justify-center text-slate-600 border border-slate-200 cursor-pointer hover:bg-slate-200"><i class="fa-solid fa-user"></i></div>
+        </div>
+    </nav>
+
+    <div class="max-w-[1600px] mx-auto p-8 grid grid-cols-1 lg:grid-cols-4 gap-8">
+        
+        <div class="col-span-1 lg:col-span-4 grid grid-cols-1 md:grid-cols-4 gap-6">
+            <div class="card p-6">
+                <div class="text-xs font-bold text-slate-400 uppercase">Total Invested</div>
+                <div class="text-2xl font-black text-slate-800 mt-1" id="total-invested">₹0</div>
+            </div>
+            <div class="card p-6">
+                <div class="text-xs font-bold text-slate-400 uppercase">Current Value</div>
+                <div class="text-2xl font-black text-blue-600 mt-1" id="current-value">₹0</div>
+            </div>
+            <div class="card p-6">
+                <div class="text-xs font-bold text-slate-400 uppercase">Overall P&L</div>
+                <div class="text-2xl font-black mt-1" id="total-profit">₹0</div>
+            </div>
+            <div class="card p-6">
+                <div class="text-xs font-bold text-slate-400 uppercase">Day's Change</div>
+                <div class="text-2xl font-black mt-1" id="day-profit">₹0</div>
+            </div>
+        </div>
+
+        <div class="col-span-1 lg:col-span-3 card overflow-hidden">
+            <div class="p-6 border-b border-slate-100 flex justify-between items-center bg-white">
+                <div>
+                    <h2 class="text-lg font-bold text-slate-800">Portfolio Holdings</h2>
+                    <p class="text-xs text-slate-500 mt-1" id="status-text">Upload portfolio to begin AI analysis</p>
                 </div>
-            `);
-        });
-    }
+                <button onclick="document.getElementById('file').click()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-full font-bold text-sm shadow-lg shadow-blue-200 transition flex items-center gap-2">
+                    <i class="fa-solid fa-cloud-arrow-up"></i> Import Portfolio
+                </button>
+            </div>
+            <div class="overflow-x-auto">
+                <table id="portfolio-table">
+                    <thead><tr><th>Instrument</th><th>Qty</th><th>Avg</th><th>LTP</th><th>Value</th><th>P&L</th><th>Action</th></tr></thead>
+                    <tbody id="table-body">
+                        <tr><td colspan="7" class="text-center py-16 text-slate-400"><i class="fa-solid fa-folder-open text-4xl mb-4 opacity-20"></i><br>No Data Available</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
 
-    async function analyze(ticker, price, cardId) {
-        const panel = document.getElementById(cardId.replace('card', 'res'));
-        const btn = document.querySelector(`#${cardId} .btn-analyze`);
-        btn.innerHTML = "Thinking..."; btn.disabled = true;
+        <div class="flex flex-col gap-6">
+            <input type="file" id="file" hidden onchange="handleUpload()">
+            <div class="card p-6">
+                <h3 class="font-bold text-slate-800 mb-6 text-sm">Asset Allocation</h3>
+                <div class="h-64 relative"><canvas id="allocationChart"></canvas></div>
+            </div>
+            <div class="card p-6 bg-gradient-to-br from-blue-600 to-indigo-700 text-white border-none">
+                <div class="text-2xl mb-2"><i class="fa-solid fa-robot"></i></div>
+                <h3 class="font-bold text-lg">AI Assistant</h3>
+                <p class="text-blue-100 text-sm mt-2 leading-relaxed">Your portfolio is being monitored by our advanced Random Forest model with 300 decision trees.</p>
+            </div>
+        </div>
 
-        try {
-            const res = await fetch('/analyze', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({ticker, buy_price: price})
-            });
-            const data = await res.json();
+    </div>
 
-            panel.classList.remove('hidden');
-            panel.style.display = 'block';
+    <div class="modal-overlay" id="searchModal" onclick="if(event.target === this) closeSearch()">
+        <div class="modal-content relative">
+            <button onclick="closeSearch()" class="absolute top-4 right-4 w-8 h-8 bg-slate-100 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-600"><i class="fa-solid fa-times"></i></button>
+            <div id="searchContent">
+                <div class="p-12 text-center text-slate-400"><i class="fa-solid fa-circle-notch fa-spin text-4xl"></i><br><br>Analyzing Market Data...</div>
+            </div>
+        </div>
+    </div>
 
-            if (data.error) {
-                panel.innerHTML = `<div class="text-red-500 text-center font-bold">⚠️ ${data.error}</div>`;
-            } else {
-                const tableRow = (label, val) => `<div class="flex justify-between text-sm py-1 border-b border-gray-100"><span class="text-gray-500">${label}</span><span class="font-bold text-gray-800">${val}</span></div>`;
-                const buildGrid = (obj) => Object.entries(obj).map(([k,v]) => tableRow(k,v)).join('');
-                const listItems = (arr, color) => arr.length ? arr.map(x => `<li class="${color} text-sm mb-1">• ${x}</li>`).join('') : '<li class="text-gray-400 text-sm">None</li>';
-                const newsItems = data.news.reasons.map(n => `<div class="flex gap-2 mb-2 text-sm border-b pb-2"><span>${n.label}</span><a href="${n.link}" target="_blank" class="text-blue-600 hover:underline leading-tight">${n.title}</a></div>`).join('');
+    <script>
+        let portfolioData = []; let chartInstance = null;
 
-                panel.innerHTML = `
-                    <div class="${data.verdict_class} p-4 rounded-xl flex justify-between items-center mb-6">
-                        <div><div class="text-xs uppercase opacity-80 font-bold">Verdict</div><div class="text-2xl font-extrabold">${data.verdict}</div></div>
-                        <div class="bg-white bg-opacity-20 px-3 py-1 rounded-full text-sm font-bold">Conf: ${data.confidence}%</div>
-                    </div>
-
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
-                        ${['Short', 'Mid', 'Long'].map(k => `
-                            <div class="bg-gray-50 p-4 rounded-lg border border-gray-200 text-center">
-                                <div class="text-xs font-bold text-gray-500 uppercase mb-1">${data.segments[k].Title}</div>
-                                <div class="text-lg font-extrabold text-gray-900 mb-1">${data.segments[k].Action}</div>
-                                <div class="text-xs text-blue-600 font-semibold">${data.segments[k].Note}</div>
-                            </div>
-                        `).join('')}
-                    </div>
-
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
-                        <div class="md:col-span-1 space-y-4">
-                            <div class="bg-green-50 p-4 rounded-lg border border-green-100"><div class="font-bold text-green-800 mb-2 text-sm">✅ PROS</div><ul class="pl-2">${listItems(data.pros, 'text-green-700')}</ul></div>
-                            <div class="bg-red-50 p-4 rounded-lg border border-red-100"><div class="font-bold text-red-800 mb-2 text-sm">❌ CONS</div><ul class="pl-2">${listItems(data.cons, 'text-red-700')}</ul></div>
-                            <div class="bg-white border rounded-lg p-4 shadow-sm">
-                                <div class="font-bold text-gray-800 mb-3 text-sm border-b pb-2 flex justify-between"><span>📰 NEWS</span><span class="${data.news.score > 55 ? 'text-green-600' : 'text-red-600'}">${data.news.verdict}</span></div>
-                                <div>${newsItems}</div>
-                            </div>
-                        </div>
-
-                        <div class="md:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div class="bg-white border rounded-lg p-4"><div class="font-bold text-gray-800 mb-3 text-sm border-b pb-2">🏗️ FUNDAMENTALS</div>${buildGrid(data.fundamentals)}</div>
-                            <div class="bg-white border rounded-lg p-4"><div class="font-bold text-gray-800 mb-3 text-sm border-b pb-2">💳 DEBT & HOLDING</div>${buildGrid(data.debt)}${buildGrid(data.share)}</div>
-                            <div class="bg-white border rounded-lg p-4"><div class="font-bold text-gray-800 mb-3 text-sm border-b pb-2">📅 QUARTERLY</div>${buildGrid(data.quarterly)}</div>
-                            <div class="bg-white border rounded-lg p-4"><div class="font-bold text-gray-800 mb-3 text-sm border-b pb-2">💰 POSITION</div>${tableRow("Buy", data.buy_price)}${tableRow("Current", data.current_price)}<div class="flex justify-between text-sm py-1"><span class="text-gray-500">P&L</span><span class="font-bold ${data.pnl_color}">${data.pnl}</span></div></div>
-                        </div>
-                    </div>
-<div class="border rounded-lg p-2 bg-white shadow-md mt-6">
-    <img src="data:image/png;base64,${data.chart_image}" class="w-full h-auto rounded">
-</div>                `;
+        // --- SEARCH FUNCTIONALITY ---
+        async function handleSearch(e) {
+            if (e.key === 'Enter') {
+                const ticker = document.getElementById('searchInput').value.toUpperCase().trim();
+                if (!ticker) return;
+                
+                document.getElementById('searchModal').classList.add('active');
+                document.getElementById('searchContent').innerHTML = `<div class="p-12 text-center text-slate-400"><i class="fa-solid fa-circle-notch fa-spin text-4xl text-blue-600"></i><br><br><span class="font-bold text-slate-700">Analyzing ${ticker}...</span><br>Fetching XGBoost Predictions</div>`;
+                
+                try {
+                    const res = await fetch('/analyze', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({ ticker: ticker, buy_price: 0 })
+                    });
+                    const data = await res.json();
+                    
+                    if (data.error) {
+                        document.getElementById('searchContent').innerHTML = `<div class="p-12 text-center text-red-500 font-bold"><i class="fa-solid fa-circle-exclamation text-4xl mb-2"></i><br>${data.error}</div>`;
+                    } else {
+                        // Reuse the fillPanel logic but inject into modal
+                        // Create a dummy container to generate HTML
+                        const dummyDiv = document.createElement('div');
+                        fillPanelLogic(dummyDiv, data, 'search'); 
+                        document.getElementById('searchContent').innerHTML = dummyDiv.innerHTML;
+                        // Activate first tab manually for the modal
+                        setTimeout(() => switchTab('search', 'ai', document.querySelector('#searchContent .tab-btn')), 50);
+                    }
+                } catch (e) { alert("Search failed"); }
             }
-            btn.innerHTML = "Done";
-        } catch (e) { btn.innerHTML = "Error"; btn.disabled = false; }
-    }
-
-    async function analyzeAll() {
-        const btns = document.querySelectorAll('.btn-analyze');
-        for(const btn of btns) {
-            if(!btn.disabled && btn.innerHTML !== "Done") { btn.click(); await new Promise(r => setTimeout(r, 2000)); }
         }
-    }
-</script>
+        function closeSearch() { document.getElementById('searchModal').classList.remove('active'); }
+
+        // --- UPLOAD & AUTO-START ---
+        async function handleUpload() {
+            const file = document.getElementById('file').files[0]; if(!file) return;
+            const fd = new FormData(); fd.append('file', file);
+            document.getElementById('status-text').innerText = "Parsing portfolio...";
+            
+            try {
+                const res = await fetch('/upload', {method:'POST', body:fd}); const data = await res.json();
+                if(data.error) { alert(data.error); } else {
+                    portfolioData = data.stocks.map(s => ({ symbol: s.symbol, qty: s.qty, avg: s.avg_price, invested: s.qty * s.avg_price, current: s.qty * s.avg_price, dayChange: 0, analyzed: false }));
+                    renderTable(); updateStats(); 
+                    document.getElementById('status-text').innerText = "⚡ Running AI Analysis...";
+                    analyzeAll();
+                }
+            } catch(e) { alert("Server Error"); }
+        }
+
+        function renderTable() {
+            const tbody = document.getElementById('table-body'); tbody.innerHTML = "";
+            portfolioData.forEach((s, i) => {
+                tbody.innerHTML += `
+                    <tr class="hover:bg-slate-50 transition border-b border-slate-100 group">
+                        <td><div class="font-bold text-slate-800">${s.symbol.replace('.NS','')}</div><span class="text-xs font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">NSE</span></td>
+                        <td class="font-semibold text-slate-600">${s.qty}</td>
+                        <td class="text-slate-500">₹${s.avg.toLocaleString()}</td>
+                        <td id="ltp-${i}" class="font-bold text-slate-800">-</td>
+                        <td id="val-${i}" class="font-bold text-slate-800">-</td>
+                        <td id="pnl-${i}">-</td>
+                        <td><button id="btn-${i}" onclick="analyzeStock(${i})" class="bg-white border border-slate-200 text-blue-600 px-4 py-1.5 rounded-lg text-xs font-bold hover:bg-blue-50 hover:shadow-sm transition">Analyze</button></td>
+                    </tr>
+                    <tr id="detail-${i}" class="detail-row"><td colspan="7" class="p-0"><div id="panel-${i}" class="bg-slate-50 border-b border-slate-200 shadow-inner"></div></td></tr>`;
+            });
+        }
+
+        async function analyzeStock(idx) {
+            const stock = portfolioData[idx];
+            const detailRow = document.getElementById(`detail-${idx}`);
+            const btn = document.getElementById(`btn-${idx}`);
+
+            if(stock.analyzed && detailRow.innerHTML !== "") {
+                detailRow.classList.toggle('open');
+                btn.innerHTML = detailRow.classList.contains('open') ? "Close" : "View";
+                return;
+            }
+
+            btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i>`;
+            try {
+                const res = await fetch('/analyze', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ticker: stock.symbol, buy_price: stock.avg}) });
+                const data = await res.json();
+                
+                if(!data.error) {
+                    const priceVal = parseFloat(data.current_price.replace(/[₹,]/g, ''));
+                    stock.current = priceVal * stock.qty; stock.dayChange = (data.day_change || 0) * stock.qty; stock.analyzed = true;
+
+                    document.getElementById(`ltp-${idx}`).innerText = data.current_price;
+                    document.getElementById(`val-${idx}`).innerText = "₹" + stock.current.toLocaleString('en-IN', {maximumFractionDigits:0});
+                    const pnlVal = stock.current - stock.invested; const color = pnlVal >= 0 ? "text-emerald-600" : "text-rose-600";
+                    document.getElementById(`pnl-${idx}`).innerHTML = `<div class="font-bold ${color}">₹${pnlVal.toLocaleString('en-IN', {maximumFractionDigits:0})}</div>`;
+                    
+                    btn.innerHTML = "View";
+                    
+                    fillPanelLogic(document.getElementById(`panel-${idx}`), data, `tab-${idx}`);
+                    updateStats(); updateChart();
+                }
+            } catch(e) { btn.innerHTML = "Err"; }
+        }
+
+        // --- SHARED UI LOGIC FOR TABLE & MODAL ---
+        function fillPanelLogic(container, data, uid) {
+            const o = data.overview; const q = data.quarterly; const s = data.shareholding; const p = data.predictions;
+            container.innerHTML = `
+                <div class="p-8">
+                    <div class="flex flex-col md:flex-row justify-between items-start mb-8 gap-6">
+                        <div class="flex-1 ${data.verdict_class} p-5 rounded-2xl flex items-center gap-5 shadow-sm w-full">
+                            <div class="text-5xl"><i class="fa-solid fa-robot"></i></div>
+                            <div>
+                                <div class="text-xs font-bold uppercase opacity-60 tracking-wider">AI Verdict</div>
+                                <div class="text-3xl font-black tracking-tight">${data.verdict}</div>
+                                <div class="text-sm font-bold opacity-80 mt-1">Confidence Score: ${data.confidence}%</div>
+                            </div>
+                        </div>
+                        <div class="flex gap-3 w-full md:w-auto">
+                            <div class="bg-white border border-slate-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
+                                <div class="text-[10px] font-bold text-slate-400 uppercase">Short Term</div>
+                                <div class="font-bold text-sm text-slate-800 my-1">${p.Short.Action}</div>
+                                <div class="text-[10px] text-slate-500">${p.Short.Target}</div>
+                            </div>
+                            <div class="bg-white border border-slate-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
+                                <div class="text-[10px] font-bold text-slate-400 uppercase">Mid Term</div>
+                                <div class="font-bold text-sm text-slate-800 my-1">${p.Mid.Action}</div>
+                            </div>
+                            <div class="bg-white border border-slate-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
+                                <div class="text-[10px] font-bold text-slate-400 uppercase">Long Term</div>
+                                <div class="font-bold text-sm text-slate-800 my-1">${p.Long.Action}</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex border-b border-slate-200 mb-6 text-sm font-medium text-slate-500">
+                        <div class="tab-btn active" onclick="switchTab('${uid}', 'ai', this)">AI Analysis</div>
+                        <div class="tab-btn" onclick="switchTab('${uid}', 'fund', this)">Fundamentals</div>
+                        <div class="tab-btn" onclick="switchTab('${uid}', 'chart', this)">Price Chart</div>
+                        <div class="tab-btn" onclick="switchTab('${uid}', 'news', this)">News</div>
+                    </div>
+
+                    <div id="${uid}-ai" class="tab-content active">
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm">
+                            <div class="bg-emerald-50/50 p-6 rounded-2xl border border-emerald-100">
+                                <div class="font-bold text-emerald-800 mb-3 flex items-center gap-2"><i class="fa-solid fa-arrow-trend-up"></i> Bullish Factors</div>
+                                <ul class="space-y-2 text-slate-700">${data.pros.map(p=>`<li class="flex gap-2"><i class="fa-solid fa-check text-emerald-500 mt-1"></i> ${p}</li>`).join('')}</ul>
+                            </div>
+                            <div class="bg-rose-50/50 p-6 rounded-2xl border border-rose-100">
+                                <div class="font-bold text-rose-800 mb-3 flex items-center gap-2"><i class="fa-solid fa-arrow-trend-down"></i> Bearish Factors</div>
+                                <ul class="space-y-2 text-slate-700">${data.cons.map(c=>`<li class="flex gap-2"><i class="fa-solid fa-xmark text-rose-500 mt-1"></i> ${c}</li>`).join('')}</ul>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="${uid}-fund" class="tab-content space-y-8">
+                        <div>
+                            <h4 class="text-xs font-bold text-slate-400 uppercase mb-3 tracking-wider">Key Metrics</h4>
+                            <div class="fund-grid">
+                                <div class="fund-box"><div class="fund-lbl">Market Cap</div><div class="fund-val text-blue-600">${o['Market Cap']}</div></div>
+                                <div class="fund-box"><div class="fund-lbl">P/E Ratio</div><div class="fund-val">${o['Stock P/E']}</div></div>
+                                <div class="fund-box"><div class="fund-lbl">ROE</div><div class="fund-val">${o.ROE}</div></div>
+                                <div class="fund-box"><div class="fund-lbl">ROCE</div><div class="fund-val">${o.ROCE}</div></div>
+                                <div class="fund-box"><div class="fund-lbl">Div Yield</div><div class="fund-val text-emerald-600">${o['Div Yield']}</div></div>
+                                <div class="fund-box"><div class="fund-lbl">Book Val</div><div class="fund-val">${o['Book Value']}</div></div>
+                            </div>
+                        </div>
+                        <div>
+                            <h4 class="text-xs font-bold text-slate-400 uppercase mb-3 tracking-wider">Latest Quarter</h4>
+                            <div class="fund-grid">
+                                <div class="fund-box"><div class="fund-lbl">Sales</div><div class="fund-val text-blue-600">${q.Sales}</div></div>
+                                <div class="fund-box"><div class="fund-lbl">Op. Profit</div><div class="fund-val">${q['Op. Profit']}</div></div>
+                                <div class="fund-box"><div class="fund-lbl">Net Profit</div><div class="fund-val text-emerald-600">${q['Net Profit']}</div></div>
+                                <div class="fund-box"><div class="fund-lbl">EPS</div><div class="fund-val">${q.EPS}</div></div>
+                            </div>
+                        </div>
+                        <div>
+                            <h4 class="text-xs font-bold text-slate-400 uppercase mb-3 tracking-wider">Shareholding</h4>
+                            <div class="fund-grid">
+                                <div class="fund-box"><div class="fund-lbl">Promoters</div><div class="fund-val">${s.Promoters}</div></div>
+                                <div class="fund-box"><div class="fund-lbl">FIIs / DIIs</div><div class="fund-val">${s['FIIs/DIIs']}</div></div>
+                                <div class="fund-box"><div class="fund-lbl">Public</div><div class="fund-val">${s.Public}</div></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="${uid}-chart" class="tab-content">
+                        <img src="data:image/png;base64,${data.chart_image}" class="w-full rounded-xl border border-slate-200 shadow-sm">
+                    </div>
+
+                    <div id="${uid}-news" class="tab-content">
+                        <div class="grid grid-cols-1 gap-3">
+                            ${data.news.map(n => `
+                                <a href="${n.link}" target="_blank" class="p-4 bg-slate-50 border border-slate-200 rounded-xl hover:bg-white hover:shadow-md transition flex gap-4 items-center group">
+                                    <div class="text-2xl">${n.label}</div>
+                                    <div class="font-medium text-slate-700 group-hover:text-blue-600 transition">${n.title}</div>
+                                </a>
+                            `).join('')}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function switchTab(uid, name, btn) {
+            // Updated to scope selection to the specific container (modal or row)
+            const container = btn.closest('.p-8');
+            container.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
+            container.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            
+            // Find the specific tab content *within this container*
+            // We use the ID directly, but logic implies uniqueness
+            document.getElementById(`${uid}-${name}`).classList.add('active');
+            btn.classList.add('active');
+        }
+
+        function updateStats() {
+            const totalInv = portfolioData.reduce((a, b) => a + (b.invested || 0), 0);
+            const totalCur = portfolioData.reduce((a, b) => a + (b.current || 0), 0);
+            const totalDay = portfolioData.reduce((a, b) => a + (b.dayChange || 0), 0);
+            const totalPnL = totalCur - totalInv;
+
+            if(totalCur > 0) {
+                 document.getElementById('current-value').innerText = "₹" + totalCur.toLocaleString('en-IN', {maximumFractionDigits:0});
+                 const pnlEl = document.getElementById('total-profit'); pnlEl.innerText = "₹" + totalPnL.toLocaleString('en-IN', {maximumFractionDigits:0}); pnlEl.className = `text-2xl font-black mt-1 ${totalPnL>=0 ? 'text-emerald-600' : 'text-rose-600'}`;
+                 const dayEl = document.getElementById('day-profit'); dayEl.innerText = "₹" + totalDay.toLocaleString('en-IN', {maximumFractionDigits:0}); dayEl.className = `text-2xl font-black mt-1 ${totalDay>=0 ? 'text-emerald-600' : 'text-rose-600'}`;
+            }
+            document.getElementById('total-invested').innerText = "₹" + totalInv.toLocaleString('en-IN', {maximumFractionDigits:0});
+        }
+
+        function updateChart() {
+            const ctx = document.getElementById('allocationChart').getContext('2d');
+            const analyzed = portfolioData.filter(s => s.analyzed); if(analyzed.length === 0) return;
+            const labels = analyzed.map(s => s.symbol.replace('.NS', '')); const data = analyzed.map(s => s.current);
+            if (chartInstance) chartInstance.destroy();
+            chartInstance = new Chart(ctx, { type: 'doughnut', data: { labels: labels, datasets: [{ data: data, backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#6366f1'], borderWidth: 0 }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, cutout: '75%' } });
+        }
+
+        async function analyzeAll() {
+            for(let i=0; i<portfolioData.length; i++) {
+                if(!portfolioData[i].analyzed) { await analyzeStock(i); await new Promise(r => setTimeout(r, 1000)); }
+            }
+            document.getElementById('status-text').innerText = "✅ Analysis Complete";
+        }
+    </script>
 </body>
 </html>
