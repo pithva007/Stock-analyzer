@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Zenith Pro</title>
+    <title>Zenith Pro | AI Terminal</title>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -12,45 +12,37 @@
     <style>
         :root { --primary: #3b82f6; --bg: #f1f5f9; --surface: #ffffff; --text: #0f172a; }
         body { font-family: 'Plus Jakarta Sans', sans-serif; background: var(--bg); color: var(--text); }
-        
-        /* Glassmorphism Navbar */
         .navbar { background: rgba(255, 255, 255, 0.85); backdrop-filter: blur(16px); border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; z-index: 50; }
-        
-        /* Cards */
         .card { background: var(--surface); border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); transition: transform 0.2s; }
         .card:hover { transform: translateY(-2px); box-shadow: 0 10px 15px -3px rgba(0,0,0,0.05); }
-        
-        /* Search Input */
         .search-input { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 99px; padding: 0.6rem 1.2rem; outline: none; transition: 0.3s; width: 300px; }
         .search-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(59,130,246,0.1); width: 320px; }
-        
-        /* Modal */
         .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.4); backdrop-filter: blur(4px); z-index: 100; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.3s; }
         .modal-overlay.active { display: flex; opacity: 1; }
         .modal-content { background: white; width: 90%; max-width: 900px; max-height: 90vh; overflow-y: auto; border-radius: 20px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25); transform: scale(0.95); transition: transform 0.3s; }
         .modal-overlay.active .modal-content { transform: scale(1); }
-
-        /* Tables & Tabs */
         table { width: 100%; border-collapse: collapse; }
         th { background: #f8fafc; color: #64748b; font-size: 0.75rem; text-transform: uppercase; padding: 1rem; text-align: left; font-weight: 700; }
         td { padding: 1rem; border-bottom: 1px solid #f1f5f9; font-size: 0.9rem; }
         .tab-btn { padding: 0.75rem 1.5rem; font-weight: 600; color: #64748b; border-bottom: 2px solid transparent; cursor: pointer; transition: 0.2s; }
         .tab-btn:hover { color: var(--primary); }
         .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
-        
-        /* Verdicts */
-        .buy { background: linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%); color: #14532d; border: 1px solid #86efac; }
-        .sell { background: linear-gradient(135deg, #fee2e2 0%, #fecaca 100%); color: #7f1d1d; border: 1px solid #fca5a5; }
-        .wait { background: linear-gradient(135deg, #fef9c3 0%, #fde047 100%); color: #713f12; border: 1px solid #fcd34d; }
-
-        .detail-row { display: none; } .detail-row.open { display: table-row; }
-        .tab-content { display: none; } .tab-content.active { display: block; }
-        
-        /* Fundamental Grid */
         .fund-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
         .fund-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; text-align: center; }
         .fund-lbl { font-size: 0.7rem; color: #64748b; font-weight: 700; text-transform: uppercase; }
         .fund-val { font-size: 0.95rem; font-weight: 800; color: #0f172a; margin-top: 4px; }
+        .detail-row { display: none; } .detail-row.open { display: table-row; }
+        .tab-content { display: none; } .tab-content.active { display: block; }
+        .loading-spinner { border: 3px solid #f3f4f6; border-top: 3px solid #3b82f6; border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+        .toast { position: fixed; bottom: 20px; right: 20px; background: white; padding: 1rem 1.5rem; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); z-index: 1000; transform: translateX(400px); transition: transform 0.3s; }
+        .toast.show { transform: translateX(0); }
+        .toast.error { border-left: 4px solid #ef4444; }
+        .toast.success { border-left: 4px solid #10b981; }
+        .filter-input { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.5rem 1rem; width: 200px; }
+        .sortable { cursor: pointer; user-select: none; }
+        .sortable:hover { background: #f1f5f9; }
+        [data-theme="dark"] { --bg: #0f172a; --surface: #1e293b; --text: #f1f5f9; }
     </style>
 </head>
 <body>
@@ -60,17 +52,21 @@
             <div class="bg-blue-600 text-white w-8 h-8 rounded-lg flex items-center justify-center text-lg"><i class="fa-solid fa-layer-group"></i></div>
             <div class="font-extrabold text-xl tracking-tight text-slate-800">ZenithPro <span class="text-blue-600">.AI</span></div>
         </div>
-        
         <div class="relative">
             <input type="text" id="searchInput" class="search-input pl-10" placeholder="Search any stock (e.g. TATASTEEL)..." onkeypress="handleSearch(event)">
             <i class="fa-solid fa-search absolute left-4 top-3 text-slate-400"></i>
         </div>
-
         <div class="flex items-center gap-4">
             <div class="text-right hidden md:block">
                 <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Market Status</div>
                 <div class="text-xs font-bold text-emerald-500 flex items-center justify-end gap-1"><span class="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span> LIVE</div>
             </div>
+            <button onclick="exportPortfolio()" class="hidden md:flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-semibold text-slate-700 transition">
+                <i class="fa-solid fa-download"></i> Export
+            </button>
+            <button onclick="toggleTheme()" class="w-10 h-10 bg-slate-100 rounded-full flex items-center justify-center text-slate-600 border border-slate-200 cursor-pointer hover:bg-slate-200" title="Toggle Dark Mode">
+                <i class="fa-solid fa-moon" id="theme-icon"></i>
+            </button>
             <div class="w-10 h-10 bg-slate-100 rounded-full flex items-center justify-center text-slate-600 border border-slate-200 cursor-pointer hover:bg-slate-200"><i class="fa-solid fa-user"></i></div>
         </div>
     </nav>
@@ -102,13 +98,29 @@
                     <h2 class="text-lg font-bold text-slate-800">Portfolio Holdings</h2>
                     <p class="text-xs text-slate-500 mt-1" id="status-text">Upload portfolio to begin AI analysis</p>
                 </div>
-                <button onclick="document.getElementById('file').click()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-full font-bold text-sm shadow-lg shadow-blue-200 transition flex items-center gap-2">
-                    <i class="fa-solid fa-cloud-arrow-up"></i> Import Portfolio
-                </button>
+                <div class="flex gap-2">
+                    <input type="text" id="filterInput" class="filter-input hidden" placeholder="Filter stocks..." onkeyup="filterTable()">
+                    <button onclick="document.getElementById('filterInput').classList.toggle('hidden')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2.5 rounded-lg font-semibold text-sm transition flex items-center gap-2">
+                        <i class="fa-solid fa-filter"></i> Filter
+                    </button>
+                    <button onclick="document.getElementById('file').click()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-full font-bold text-sm shadow-lg shadow-blue-200 transition flex items-center gap-2">
+                        <i class="fa-solid fa-cloud-arrow-up"></i> Import Portfolio
+                    </button>
+                </div>
             </div>
             <div class="overflow-x-auto">
                 <table id="portfolio-table">
-                    <thead><tr><th>Instrument</th><th>Qty</th><th>Avg</th><th>LTP</th><th>Value</th><th>P&L</th><th>Action</th></tr></thead>
+                    <thead>
+                        <tr>
+                            <th class="sortable" onclick="sortTable(0)">Instrument <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
+                            <th class="sortable" onclick="sortTable(1)">Qty <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
+                            <th class="sortable" onclick="sortTable(2)">Avg <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
+                            <th class="sortable" onclick="sortTable(3)">LTP <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
+                            <th class="sortable" onclick="sortTable(4)">Value <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
+                            <th class="sortable" onclick="sortTable(5)">P&L <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
                     <tbody id="table-body">
                         <tr><td colspan="7" class="text-center py-16 text-slate-400"><i class="fa-solid fa-folder-open text-4xl mb-4 opacity-20"></i><br>No Data Available</td></tr>
                     </tbody>
@@ -125,7 +137,7 @@
             <div class="card p-6 bg-gradient-to-br from-blue-600 to-indigo-700 text-white border-none">
                 <div class="text-2xl mb-2"><i class="fa-solid fa-robot"></i></div>
                 <h3 class="font-bold text-lg">AI Assistant</h3>
-                <p class="text-blue-100 text-sm mt-2 leading-relaxed">Your portfolio is being monitored by our advanced Random Forest model with 300 decision trees.</p>
+                <p class="text-blue-100 text-sm mt-2 leading-relaxed">Your portfolio is being monitored by our advanced Hybrid AI model with 300+ decision trees.</p>
             </div>
         </div>
 
@@ -140,17 +152,104 @@
         </div>
     </div>
 
+    <div id="toast" class="toast"></div>
+
     <script>
-        let portfolioData = []; let chartInstance = null;
+        let portfolioData = []; let chartInstance = null; let sortDirection = {};
+        
+        // --- TOAST NOTIFICATIONS ---
+        function showToast(message, type = 'success') {
+            const toast = document.getElementById('toast');
+            toast.textContent = message;
+            toast.className = `toast ${type} show`;
+            setTimeout(() => toast.classList.remove('show'), 3000);
+        }
+        
+        // --- THEME TOGGLE ---
+        function toggleTheme() {
+            document.body.classList.toggle('dark');
+            const icon = document.getElementById('theme-icon');
+            icon.classList.toggle('fa-moon');
+            icon.classList.toggle('fa-sun');
+            localStorage.setItem('theme', document.body.classList.contains('dark') ? 'dark' : 'light');
+        }
+        
+        // Load saved theme
+        if (localStorage.getItem('theme') === 'dark') {
+            document.body.classList.add('dark');
+            document.getElementById('theme-icon').classList.replace('fa-moon', 'fa-sun');
+        }
+        
+        // --- EXPORT FUNCTIONALITY ---
+        function exportPortfolio() {
+            if (portfolioData.length === 0) {
+                showToast('No portfolio data to export', 'error');
+                return;
+            }
+            const csv = [
+                ['Symbol', 'Quantity', 'Avg Price', 'Current Price', 'Invested', 'Current Value', 'P&L', 'P&L %'].join(','),
+                ...portfolioData.map(s => [
+                    s.symbol.replace('.NS', ''),
+                    s.qty,
+                    s.avg,
+                    s.current / s.qty || 0,
+                    s.invested,
+                    s.current,
+                    s.current - s.invested,
+                    ((s.current - s.invested) / s.invested * 100).toFixed(2) + '%'
+                ].join(','))
+            ].join('\n');
+            const blob = new Blob([csv], { type: 'text/csv' });
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `portfolio_${new Date().toISOString().split('T')[0]}.csv`;
+            a.click();
+            showToast('Portfolio exported successfully', 'success');
+        }
+        
+        // --- TABLE FILTERING ---
+        function filterTable() {
+            const filter = document.getElementById('filterInput').value.toLowerCase();
+            const rows = document.querySelectorAll('#table-body tr');
+            rows.forEach(row => {
+                const text = row.textContent.toLowerCase();
+                row.style.display = text.includes(filter) ? '' : 'none';
+            });
+        }
+        
+        // --- TABLE SORTING ---
+        function sortTable(col) {
+            const tbody = document.getElementById('table-body');
+            const rows = Array.from(tbody.querySelectorAll('tr'));
+            const dir = sortDirection[col] || 'asc';
+            sortDirection[col] = dir === 'asc' ? 'desc' : 'asc';
+            
+            rows.sort((a, b) => {
+                const aVal = a.cells[col]?.textContent.trim() || '';
+                const bVal = b.cells[col]?.textContent.trim() || '';
+                const aNum = parseFloat(aVal.replace(/[₹,]/g, ''));
+                const bNum = parseFloat(bVal.replace(/[₹,]/g, ''));
+                if (!isNaN(aNum) && !isNaN(bNum)) {
+                    return dir === 'asc' ? aNum - bNum : bNum - aNum;
+                }
+                return dir === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
+            });
+            
+            rows.forEach(row => tbody.appendChild(row));
+        }
 
         // --- SEARCH FUNCTIONALITY ---
         async function handleSearch(e) {
             if (e.key === 'Enter') {
                 const ticker = document.getElementById('searchInput').value.toUpperCase().trim();
-                if (!ticker) return;
+                if (!ticker) {
+                    showToast('Please enter a stock symbol', 'error');
+                    return;
+                }
                 
                 document.getElementById('searchModal').classList.add('active');
-                document.getElementById('searchContent').innerHTML = `<div class="p-12 text-center text-slate-400"><i class="fa-solid fa-circle-notch fa-spin text-4xl text-blue-600"></i><br><br><span class="font-bold text-slate-700">Analyzing ${ticker}...</span><br>Fetching XGBoost Predictions</div>`;
+                document.getElementById('searchContent').innerHTML = `<div class="p-12 text-center text-slate-400"><i class="fa-solid fa-circle-notch fa-spin text-4xl text-blue-600"></i><br><br><span class="font-bold text-slate-700">Analyzing ${ticker}...</span><br>Fetching Predictions</div>`;
                 
                 try {
                     const res = await fetch('/analyze', {
@@ -162,35 +261,61 @@
                     
                     if (data.error) {
                         document.getElementById('searchContent').innerHTML = `<div class="p-12 text-center text-red-500 font-bold"><i class="fa-solid fa-circle-exclamation text-4xl mb-2"></i><br>${data.error}</div>`;
+                        showToast(data.error, 'error');
                     } else {
-                        // Reuse the fillPanel logic but inject into modal
-                        // Create a dummy container to generate HTML
                         const dummyDiv = document.createElement('div');
                         fillPanelLogic(dummyDiv, data, 'search'); 
                         document.getElementById('searchContent').innerHTML = dummyDiv.innerHTML;
-                        // Activate first tab manually for the modal
                         setTimeout(() => switchTab('search', 'ai', document.querySelector('#searchContent .tab-btn')), 50);
+                        showToast(`Analysis complete for ${ticker}`, 'success');
                     }
-                } catch (e) { alert("Search failed"); }
+                } catch (e) {
+                    showToast('Search failed. Please try again.', 'error');
+                    console.error('Search error:', e);
+                }
             }
         }
         function closeSearch() { document.getElementById('searchModal').classList.remove('active'); }
 
         // --- UPLOAD & AUTO-START ---
         async function handleUpload() {
-            const file = document.getElementById('file').files[0]; if(!file) return;
-            const fd = new FormData(); fd.append('file', file);
+            const file = document.getElementById('file').files[0]; 
+            if(!file) {
+                showToast('Please select a file', 'error');
+                return;
+            }
+            
+            const fd = new FormData(); 
+            fd.append('file', file);
             document.getElementById('status-text').innerText = "Parsing portfolio...";
+            showToast('Uploading and parsing portfolio...', 'success');
             
             try {
-                const res = await fetch('/upload', {method:'POST', body:fd}); const data = await res.json();
-                if(data.error) { alert(data.error); } else {
-                    portfolioData = data.stocks.map(s => ({ symbol: s.symbol, qty: s.qty, avg: s.avg_price, invested: s.qty * s.avg_price, current: s.qty * s.avg_price, dayChange: 0, analyzed: false }));
-                    renderTable(); updateStats(); 
+                const res = await fetch('/upload', {method:'POST', body:fd}); 
+                const data = await res.json();
+                if(data.error) { 
+                    showToast(data.error, 'error');
+                    document.getElementById('status-text').innerText = data.error;
+                } else {
+                    portfolioData = data.stocks.map(s => ({ 
+                        symbol: s.symbol, 
+                        qty: s.qty, 
+                        avg: s.avg_price, 
+                        invested: s.qty * s.avg_price, 
+                        current: s.qty * s.avg_price, 
+                        dayChange: 0, 
+                        analyzed: false 
+                    }));
+                    renderTable(); 
+                    updateStats(); 
                     document.getElementById('status-text').innerText = "⚡ Running AI Analysis...";
+                    showToast(`Found ${portfolioData.length} stocks. Starting analysis...`, 'success');
                     analyzeAll();
                 }
-            } catch(e) { alert("Server Error"); }
+            } catch(e) { 
+                showToast('Server error. Please try again.', 'error');
+                console.error('Upload error:', e);
+            }
         }
 
         function renderTable() {
@@ -257,28 +382,43 @@
                                 <div class="text-sm font-bold opacity-80 mt-1">Confidence Score: ${data.confidence}%</div>
                             </div>
                         </div>
-                        <div class="flex gap-3 w-full md:w-auto">
-                            <div class="bg-white border border-slate-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
-                                <div class="text-[10px] font-bold text-slate-400 uppercase">Short Term</div>
-                                <div class="font-bold text-sm text-slate-800 my-1">${p.Short.Action}</div>
-                                <div class="text-[10px] text-slate-500">${p.Short.Target}</div>
+                        <div class="flex gap-3 w-full md:w-auto flex-wrap">
+                            <div class="bg-blue-50 border border-blue-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
+                                <div class="text-[10px] font-bold text-blue-600 uppercase">7-Day Target</div>
+                                <div class="font-bold text-sm text-slate-800 my-1">${p.Target_7D || 'N/A'}</div>
+                                <div class="text-[10px] text-slate-500 font-bold">${p.Return_7D || 'N/A'}</div>
+                                ${p.Model_Accuracy_7D ? `<div class="text-[9px] text-blue-400 mt-1">Accuracy: ${p.Model_Accuracy_7D}</div>` : ''}
+                                ${p.Target_7D_Upper && p.Target_7D_Lower ? `<div class="text-[8px] text-slate-400 mt-1">Range: ${p.Target_7D_Lower} - ${p.Target_7D_Upper}</div>` : ''}
+                                ${p.Confidence_7D ? `<div class="text-[8px] mt-1 ${p.Confidence_7D === 'HIGH' ? 'text-emerald-600' : p.Confidence_7D === 'MEDIUM' ? 'text-yellow-600' : 'text-rose-600'}">${p.Confidence_7D} Confidence</div>` : ''}
                             </div>
+                            ${p.Target_30D ? `
+                            <div class="bg-indigo-50 border border-indigo-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
+                                <div class="text-[10px] font-bold text-indigo-600 uppercase">30-Day Target</div>
+                                <div class="font-bold text-sm text-slate-800 my-1">${p.Target_30D}</div>
+                                <div class="text-[10px] text-slate-500 font-bold">${p.Return_30D}</div>
+                                ${p.Model_Accuracy_30D ? `<div class="text-[9px] text-indigo-400 mt-1">Accuracy: ${p.Model_Accuracy_30D}</div>` : ''}
+                                ${p.Target_30D_Upper && p.Target_30D_Lower ? `<div class="text-[8px] text-slate-400 mt-1">Range: ${p.Target_30D_Lower} - ${p.Target_30D_Upper}</div>` : ''}
+                                ${p.Confidence_30D ? `<div class="text-[8px] mt-1 ${p.Confidence_30D === 'HIGH' ? 'text-emerald-600' : p.Confidence_30D === 'MEDIUM' ? 'text-yellow-600' : 'text-rose-600'}">${p.Confidence_30D} Confidence</div>` : ''}
+                            </div>
+                            ` : ''}
                             <div class="bg-white border border-slate-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
-                                <div class="text-[10px] font-bold text-slate-400 uppercase">Mid Term</div>
-                                <div class="font-bold text-sm text-slate-800 my-1">${p.Mid.Action}</div>
+                                <div class="text-[10px] font-bold text-slate-400 uppercase">Recommendation</div>
+                                <div class="font-bold text-sm text-slate-800 my-1">${p.Action}</div>
                             </div>
                             <div class="bg-white border border-slate-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
                                 <div class="text-[10px] font-bold text-slate-400 uppercase">Long Term</div>
-                                <div class="font-bold text-sm text-slate-800 my-1">${p.Long.Action}</div>
+                                <div class="font-bold text-sm text-slate-800 my-1">${p.Long_Term}</div>
                             </div>
                         </div>
                     </div>
 
-                    <div class="flex border-b border-slate-200 mb-6 text-sm font-medium text-slate-500">
+                    <div class="flex border-b border-slate-200 mb-6 text-sm font-medium text-slate-500 overflow-x-auto">
                         <div class="tab-btn active" onclick="switchTab('${uid}', 'ai', this)">AI Analysis</div>
                         <div class="tab-btn" onclick="switchTab('${uid}', 'fund', this)">Fundamentals</div>
+                        ${data.fundamental_analysis ? `<div class="tab-btn" onclick="switchTab('${uid}', 'fundamental', this)">Fundamental Score</div>` : ''}
+                        ${data.technical_indicators ? `<div class="tab-btn" onclick="switchTab('${uid}', 'technical', this)">Technical</div>` : ''}
                         <div class="tab-btn" onclick="switchTab('${uid}', 'chart', this)">Price Chart</div>
-                        <div class="tab-btn" onclick="switchTab('${uid}', 'news', this)">News</div>
+                        <div class="tab-btn" onclick="switchTab('${uid}', 'news', this)">News & Sentiment</div>
                     </div>
 
                     <div id="${uid}-ai" class="tab-content active">
@@ -294,6 +434,32 @@
                         </div>
                     </div>
 
+                    ${data.technical_indicators ? `
+                    <div id="${uid}-technical" class="tab-content">
+                        <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+                            <div class="fund-box">
+                                <div class="fund-lbl">RSI</div>
+                                <div class="fund-val ${parseFloat(data.technical_indicators.RSI) > 70 ? 'text-rose-600' : parseFloat(data.technical_indicators.RSI) < 30 ? 'text-emerald-600' : ''}">${data.technical_indicators.RSI}</div>
+                            </div>
+                            <div class="fund-box">
+                                <div class="fund-lbl">MACD</div>
+                                <div class="fund-val">${data.technical_indicators.MACD}</div>
+                            </div>
+                            <div class="fund-box">
+                                <div class="fund-lbl">Stochastic K</div>
+                                <div class="fund-val">${data.technical_indicators.Stochastic_K}</div>
+                            </div>
+                            <div class="fund-box">
+                                <div class="fund-lbl">ADX</div>
+                                <div class="fund-val">${data.technical_indicators.ADX}</div>
+                            </div>
+                            <div class="fund-box">
+                                <div class="fund-lbl">Volume Ratio</div>
+                                <div class="fund-val">${data.technical_indicators.Volume_Ratio}</div>
+                            </div>
+                        </div>
+                    </div>
+                    ` : ''}
                     <div id="${uid}-fund" class="tab-content space-y-8">
                         <div>
                             <h4 class="text-xs font-bold text-slate-400 uppercase mb-3 tracking-wider">Key Metrics</h4>
@@ -329,14 +495,54 @@
                         <img src="data:image/png;base64,${data.chart_image}" class="w-full rounded-xl border border-slate-200 shadow-sm">
                     </div>
 
+                    ${data.fundamental_analysis ? `
+                    <div id="${uid}-fundamental" class="tab-content">
+                        <div class="mb-6">
+                            <div class="bg-gradient-to-r from-blue-50 to-indigo-50 p-6 rounded-2xl border border-blue-200">
+                                <div class="text-xs font-bold text-blue-600 uppercase mb-2">Fundamental Score</div>
+                                <div class="text-4xl font-black text-blue-700">${data.fundamental_analysis.score}/100</div>
+                                <div class="text-sm text-slate-600 mt-2">Based on P/E, P/B, ROE, ROA, Growth, Debt & Liquidity</div>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div class="bg-emerald-50/50 p-6 rounded-2xl border border-emerald-100">
+                                <div class="font-bold text-emerald-800 mb-3 flex items-center gap-2"><i class="fa-solid fa-check-circle"></i> Fundamental Strengths</div>
+                                <ul class="space-y-2 text-slate-700">${data.fundamental_analysis.pros.length > 0 ? data.fundamental_analysis.pros.map(p=>`<li class="flex gap-2"><i class="fa-solid fa-check text-emerald-500 mt-1"></i> ${p}</li>`).join('') : '<li class="text-slate-400">No significant strengths identified</li>'}</ul>
+                            </div>
+                            <div class="bg-rose-50/50 p-6 rounded-2xl border border-rose-100">
+                                <div class="font-bold text-rose-800 mb-3 flex items-center gap-2"><i class="fa-solid fa-exclamation-circle"></i> Fundamental Weaknesses</div>
+                                <ul class="space-y-2 text-slate-700">${data.fundamental_analysis.cons.length > 0 ? data.fundamental_analysis.cons.map(c=>`<li class="flex gap-2"><i class="fa-solid fa-xmark text-rose-500 mt-1"></i> ${c}</li>`).join('') : '<li class="text-slate-400">No significant weaknesses identified</li>'}</ul>
+                            </div>
+                        </div>
+                    </div>
+                    ` : ''}
                     <div id="${uid}-news" class="tab-content">
+                        ${data.sentiment_analysis ? `
+                        <div class="mb-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+                            <div class="bg-blue-50 border border-blue-200 p-4 rounded-xl">
+                                <div class="text-xs font-bold text-blue-600 uppercase">Avg Sentiment</div>
+                                <div class="text-2xl font-bold ${data.sentiment_analysis.average_sentiment > 0.1 ? 'text-emerald-600' : data.sentiment_analysis.average_sentiment < -0.1 ? 'text-rose-600' : 'text-slate-600'}">${(data.sentiment_analysis.average_sentiment * 100).toFixed(1)}%</div>
+                            </div>
+                            <div class="bg-indigo-50 border border-indigo-200 p-4 rounded-xl">
+                                <div class="text-xs font-bold text-indigo-600 uppercase">Sentiment Trend</div>
+                                <div class="text-2xl font-bold ${data.sentiment_analysis.sentiment_trend > 0 ? 'text-emerald-600' : 'text-rose-600'}">${data.sentiment_analysis.sentiment_trend > 0 ? '↑ Improving' : data.sentiment_analysis.sentiment_trend < 0 ? '↓ Declining' : '→ Stable'}</div>
+                            </div>
+                            <div class="bg-purple-50 border border-purple-200 p-4 rounded-xl">
+                                <div class="text-xs font-bold text-purple-600 uppercase">News Count</div>
+                                <div class="text-2xl font-bold text-purple-600">${data.sentiment_analysis.news_count}</div>
+                            </div>
+                        </div>
+                        ` : ''}
                         <div class="grid grid-cols-1 gap-3">
-                            ${data.news.map(n => `
+                            ${data.news && data.news.length > 0 ? data.news.map(n => `
                                 <a href="${n.link}" target="_blank" class="p-4 bg-slate-50 border border-slate-200 rounded-xl hover:bg-white hover:shadow-md transition flex gap-4 items-center group">
-                                    <div class="text-2xl">${n.label}</div>
-                                    <div class="font-medium text-slate-700 group-hover:text-blue-600 transition">${n.title}</div>
+                                    <div class="text-2xl">${n.label || '⚪'}</div>
+                                    <div class="flex-1">
+                                        <div class="font-medium text-slate-700 group-hover:text-blue-600 transition">${n.title}</div>
+                                        ${n.sentiment ? `<div class="text-xs text-slate-400 mt-1">Sentiment: ${n.sentiment} ${n.days_ago ? `• ${n.days_ago} ago` : ''}</div>` : ''}
+                                    </div>
                                 </a>
-                            `).join('')}
+                            `).join('') : '<div class="text-center text-slate-400 py-8">No recent news available</div>'}
                         </div>
                     </div>
                 </div>
@@ -344,13 +550,9 @@
         }
 
         function switchTab(uid, name, btn) {
-            // Updated to scope selection to the specific container (modal or row)
             const container = btn.closest('.p-8');
             container.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
             container.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-            
-            // Find the specific tab content *within this container*
-            // We use the ID directly, but logic implies uniqueness
             document.getElementById(`${uid}-${name}`).classList.add('active');
             btn.classList.add('active');
         }
@@ -378,10 +580,18 @@
         }
 
         async function analyzeAll() {
+            const total = portfolioData.filter(s => !s.analyzed).length;
+            let completed = 0;
             for(let i=0; i<portfolioData.length; i++) {
-                if(!portfolioData[i].analyzed) { await analyzeStock(i); await new Promise(r => setTimeout(r, 1000)); }
+                if(!portfolioData[i].analyzed) { 
+                    await analyzeStock(i); 
+                    completed++;
+                    document.getElementById('status-text').innerText = `⚡ Analyzing... ${completed}/${total} complete`;
+                    await new Promise(r => setTimeout(r, 800)); 
+                }
             }
             document.getElementById('status-text').innerText = "✅ Analysis Complete";
+            showToast(`Analysis complete for ${total} stocks`, 'success');
         }
     </script>
 </body>
