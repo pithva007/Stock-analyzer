@@ -575,6 +575,24 @@ def run_analysis_logic(ticker: str, buy_price: float):
                 news.append({"title": n['title'], "label": "🟢" if s>0.05 else "🔴" if s<-0.05 else "⚪", "link": n['link']})
         except: pass
 
+        # --- G2. PREPARE HISTORICAL DATA FOR INTERACTIVE CHART ---
+        history_data = []
+        try:
+            # Use original historical data (before feature engineering dropped rows)
+            hist_for_chart = hist.copy()
+            for idx, row in hist_for_chart.iterrows():
+                history_data.append({
+                    "date": idx.strftime("%Y-%m-%d"),
+                    "open": float(row['Open']),
+                    "high": float(row['High']),
+                    "low": float(row['Low']),
+                    "close": float(row['Close']),
+                    "volume": int(row['Volume']) if pd.notna(row['Volume']) else 0
+                })
+        except Exception as e:
+            logger.warning(f"Failed to prepare history data: {e}")
+            history_data = []
+
         return {
             "ticker": ticker, "current_price": f"₹{curr_price:.2f}", "buy_price": f"₹{buy_price:.2f}",
             "pnl": f"{pnl:+.2f}%", "day_change": day_change,
@@ -605,6 +623,7 @@ def run_analysis_logic(ticker: str, buy_price: float):
             },
             "overview": overview, "shareholding": shareholding, "quarterly": q_data,
             "pros": pros, "cons": cons, "chart_image": chart_b64, "news": news,
+            "history": history_data,
             "timestamp": datetime.now().isoformat()
         }
         

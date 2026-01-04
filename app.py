@@ -390,7 +390,19 @@ def run_analysis(ticker, buy_price):
             "shareholding": shareholding,
             "quarterly": quarterly,
             "pros": pros, "cons": cons,
-            "chart_image": chart_b64, 
+            "chart_image": chart_b64,
+            # Include serialized OHLCV history so the frontend can render interactive charts
+            "history": [
+                {
+                    "date": (lambda d: d.strftime('%Y-%m-%d') if hasattr(d, 'strftime') else str(d))(row.iloc[0]),
+                    "open": float(row['Open']),
+                    "high": float(row['High']),
+                    "low": float(row['Low']),
+                    "close": float(row['Close']),
+                    "volume": int(row['Volume']) if 'Volume' in row else 0
+                }
+                for _, row in hist.reset_index().iterrows()
+            ],
             "news": news_items
         }
         

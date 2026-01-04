@@ -1,185 +1,1075 @@
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Zenith Pro | AI Terminal</title>
-    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap"
+        rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
 
     <style>
-        :root { --primary: #3b82f6; --bg: #f1f5f9; --surface: #ffffff; --text: #0f172a; }
-        body { font-family: 'Plus Jakarta Sans', sans-serif; background: var(--bg); color: var(--text); }
-        .navbar { background: rgba(255, 255, 255, 0.85); backdrop-filter: blur(16px); border-bottom: 1px solid #e2e8f0; position: sticky; top: 0; z-index: 50; }
-        .card { background: var(--surface); border: 1px solid #e2e8f0; border-radius: 16px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.05); transition: transform 0.2s; }
-        .card:hover { transform: translateY(-2px); box-shadow: 0 10px 15px -3px rgba(0,0,0,0.05); }
-        .search-input { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 99px; padding: 0.6rem 1.2rem; outline: none; transition: 0.3s; width: 300px; }
-        .search-input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(59,130,246,0.1); width: 320px; }
-        .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.4); backdrop-filter: blur(4px); z-index: 100; align-items: center; justify-content: center; opacity: 0; transition: opacity 0.3s; }
-        .modal-overlay.active { display: flex; opacity: 1; }
-        .modal-content { background: white; width: 90%; max-width: 900px; max-height: 90vh; overflow-y: auto; border-radius: 20px; box-shadow: 0 25px 50px -12px rgba(0,0,0,0.25); transform: scale(0.95); transition: transform 0.3s; }
-        .modal-overlay.active .modal-content { transform: scale(1); }
-        table { width: 100%; border-collapse: collapse; }
-        th { background: #f8fafc; color: #64748b; font-size: 0.75rem; text-transform: uppercase; padding: 1rem; text-align: left; font-weight: 700; }
-        td { padding: 1rem; border-bottom: 1px solid #f1f5f9; font-size: 0.9rem; }
-        .tab-btn { padding: 0.75rem 1.5rem; font-weight: 600; color: #64748b; border-bottom: 2px solid transparent; cursor: pointer; transition: 0.2s; }
-        .tab-btn:hover { color: var(--primary); }
-        .tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); }
-        .fund-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
-        .fund-box { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 12px; text-align: center; }
-        .fund-lbl { font-size: 0.7rem; color: #64748b; font-weight: 700; text-transform: uppercase; }
-        .fund-val { font-size: 0.95rem; font-weight: 800; color: #0f172a; margin-top: 4px; }
-        .detail-row { display: none; } .detail-row.open { display: table-row; }
-        .tab-content { display: none; } .tab-content.active { display: block; }
-        .loading-spinner { border: 3px solid #f3f4f6; border-top: 3px solid #3b82f6; border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; }
-        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
-        .toast { position: fixed; bottom: 20px; right: 20px; background: white; padding: 1rem 1.5rem; border-radius: 12px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); z-index: 1000; transform: translateX(400px); transition: transform 0.3s; }
-        .toast.show { transform: translateX(0); }
-        .toast.error { border-left: 4px solid #ef4444; }
-        .toast.success { border-left: 4px solid #10b981; }
-        .filter-input { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 0.5rem 1rem; width: 200px; }
-        .sortable { cursor: pointer; user-select: none; }
-        .sortable:hover { background: #f1f5f9; }
-        [data-theme="dark"] { --bg: #0f172a; --surface: #1e293b; --text: #f1f5f9; }
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        :root {
+            --primary: #2563eb;
+            --primary-dark: #1d4ed8;
+            --bg: #0a0e1a;
+            --surface: #111827;
+            --surface-light: #1f2937;
+            --text: #f9fafb;
+            --text-muted: #9ca3af;
+            --border: #374151;
+            --success: #10b981;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            overflow-x: hidden;
+            transition: background-color 0.3s ease, color 0.3s ease;
+        }
+
+        /* Dark Mode Toggle */
+        body.light-mode {
+            --bg: #f9fafb;
+            --surface: #ffffff;
+            --surface-light: #f3f4f6;
+            --text: #111827;
+            --text-muted: #6b7280;
+            --border: #d1d5db;
+        }
+
+        body.light-mode .bg-animated {
+            background: linear-gradient(135deg, #f9fafb 0%, #e5e7eb 50%, #f9fafb 100%);
+        }
+
+        body.light-mode .navbar {
+            background: rgba(255, 255, 255, 0.8);
+            border-bottom-color: rgba(0, 0, 0, 0.1);
+        }
+
+        body.light-mode .card {
+            background: var(--surface);
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+        }
+
+        body.light-mode .card:hover {
+            box-shadow: 0 10px 25px rgba(37, 99, 235, 0.15);
+        }
+
+        /* Animated background */
+        .bg-animated {
+            background: linear-gradient(135deg, #0a0e1a 0%, #1a1f35 50%, #0a0e1a 100%);
+            background-size: 400% 400%;
+            animation: gradientShift 15s ease infinite;
+        }
+
+        @keyframes gradientShift {
+
+            0%,
+            100% {
+                background-position: 0% 50%;
+            }
+
+            50% {
+                background-position: 100% 50%;
+            }
+        }
+
+        /* Glassmorphism navbar */
+        .navbar {
+            background: rgba(17, 24, 39, 0.8);
+            backdrop-filter: blur(20px) saturate(180%);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+            position: sticky;
+            top: 0;
+            z-index: 50;
+            box-shadow: 0 4px 30px rgba(0, 0, 0, 0.3);
+        }
+
+        /* Premium cards with glow effect */
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+            transition: all 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+            position: relative;
+            overflow: hidden;
+        }
+
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: -100%;
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(37, 99, 235, 0.1), transparent);
+            transition: left 0.6s;
+        }
+
+        .card:hover::before {
+            left: 100%;
+        }
+
+        .card:hover {
+            transform: translateY(-4px) scale(1.01);
+            box-shadow: 0 20px 60px rgba(37, 99, 235, 0.2);
+            border-color: rgba(37, 99, 235, 0.5);
+        }
+
+        /* Enhanced search input */
+        .search-input {
+            background: rgba(31, 41, 55, 0.8);
+            border: 1px solid var(--border);
+            border-radius: 50px;
+            padding: 0.75rem 1.5rem;
+            color: var(--text);
+            outline: none;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            width: 320px;
+        }
+
+        .search-input:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.15);
+            width: 380px;
+            background: rgba(31, 41, 55, 1);
+        }
+
+        .search-input::placeholder {
+            color: var(--text-muted);
+        }
+
+        /* Modal with blur backdrop */
+        .modal-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            background: rgba(0, 0, 0, 0.75);
+            backdrop-filter: blur(8px);
+            z-index: 100;
+            align-items: center;
+            justify-content: center;
+            opacity: 0;
+            transition: opacity 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .modal-overlay.active {
+            display: flex;
+            opacity: 1;
+        }
+
+        .modal-content {
+            background: var(--surface);
+            width: 95%;
+            max-width: 1000px;
+            max-height: 90vh;
+            overflow-y: auto;
+            border-radius: 24px;
+            box-shadow: 0 25px 100px rgba(0, 0, 0, 0.6);
+            border: 1px solid var(--border);
+            transform: scale(0.9) translateY(20px);
+            transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+        }
+
+        .modal-overlay.active .modal-content {
+            transform: scale(1) translateY(0);
+        }
+
+        /* Scrollbar styling */
+        .modal-content::-webkit-scrollbar {
+            width: 8px;
+        }
+
+        .modal-content::-webkit-scrollbar-track {
+            background: var(--surface);
+        }
+
+        .modal-content::-webkit-scrollbar-thumb {
+            background: var(--border);
+            border-radius: 4px;
+        }
+
+        .modal-content::-webkit-scrollbar-thumb:hover {
+            background: var(--primary);
+        }
+
+        /* Table styling */
+        table {
+            width: 100%;
+            border-collapse: separate;
+            border-spacing: 0;
+        }
+
+        th {
+            background: var(--surface-light);
+            color: var(--text-muted);
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            padding: 1.25rem 1rem;
+            text-align: left;
+            font-weight: 700;
+            letter-spacing: 0.5px;
+            position: sticky;
+            top: 0;
+            z-index: 10;
+        }
+
+        td {
+            padding: 1.25rem 1rem;
+            border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+            font-size: 0.9rem;
+            transition: background 0.2s;
+        }
+
+        tbody tr:not(.detail-row) {
+            transition: all 0.2s;
+            cursor: pointer;
+        }
+
+        tbody tr:not(.detail-row):hover {
+            background: rgba(37, 99, 235, 0.08);
+        }
+
+        /* Tab styling */
+        .tab-btn {
+            padding: 1rem 1.75rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            border-bottom: 2px solid transparent;
+            cursor: pointer;
+            transition: all 0.3s;
+            position: relative;
+        }
+
+        .tab-btn:hover {
+            color: var(--primary);
+            background: rgba(37, 99, 235, 0.05);
+        }
+
+        .tab-btn.active {
+            color: var(--primary);
+            border-bottom-color: var(--primary);
+            background: rgba(37, 99, 235, 0.1);
+        }
+
+        /* Metric boxes */
+        .fund-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+            gap: 16px;
+        }
+
+        .fund-box {
+            background: var(--surface-light);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 1.25rem;
+            text-align: center;
+            transition: all 0.3s;
+        }
+
+        .fund-box:hover {
+            transform: translateY(-2px);
+            border-color: var(--primary);
+            box-shadow: 0 8px 24px rgba(37, 99, 235, 0.15);
+        }
+
+        .fund-lbl {
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .fund-val {
+            font-size: 1.1rem;
+            font-weight: 800;
+            color: var(--text);
+            margin-top: 8px;
+        }
+
+        /* Animations */
+        .detail-row {
+            display: none;
+            animation: slideDown 0.3s ease-out;
+        }
+
+        .detail-row.open {
+            display: table-row;
+        }
+
+        @keyframes slideDown {
+            from {
+                opacity: 0;
+                transform: translateY(-10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .tab-content {
+            display: none;
+            animation: fadeIn 0.3s ease-out;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        @keyframes fadeIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        /* Loading spinner */
+        .loading-spinner {
+            border: 3px solid var(--border);
+            border-top: 3px solid var(--primary);
+            border-radius: 50%;
+            width: 28px;
+            height: 28px;
+            animation: spin 0.8s linear infinite;
+        }
+
+        @keyframes spin {
+            0% {
+                transform: rotate(0deg);
+            }
+
+            100% {
+                transform: rotate(360deg);
+            }
+        }
+
+        /* Toast notifications */
+        .toast {
+            position: fixed;
+            bottom: 24px;
+            right: 24px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            padding: 1rem 1.75rem;
+            border-radius: 16px;
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.6);
+            z-index: 1000;
+            transform: translateX(500px);
+            transition: transform 0.4s cubic-bezier(0.4, 0, 0.2, 1);
+            min-width: 280px;
+        }
+
+        .toast.show {
+            transform: translateX(0);
+        }
+
+        .toast.error {
+            border-left: 4px solid var(--danger);
+        }
+
+        .toast.success {
+            border-left: 4px solid var(--success);
+        }
+
+        /* Filter input */
+        .filter-input {
+            background: var(--surface-light);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 0.65rem 1.25rem;
+            width: 220px;
+            color: var(--text);
+            outline: none;
+            transition: all 0.3s;
+        }
+
+        .filter-input:focus {
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+        }
+
+        /* Sortable headers */
+        .sortable {
+            cursor: pointer;
+            user-select: none;
+            transition: background 0.2s;
+        }
+
+        .sortable:hover {
+            background: rgba(37, 99, 235, 0.1);
+        }
+
+        /* Buttons */
+        .btn-primary {
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: white;
+            padding: 0.75rem 1.5rem;
+            border-radius: 12px;
+            font-weight: 700;
+            font-size: 0.875rem;
+            border: none;
+            cursor: pointer;
+            transition: all 0.3s;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.3);
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 24px rgba(37, 99, 235, 0.4);
+        }
+
+        .btn-secondary {
+            background: var(--surface-light);
+            color: var(--text);
+            padding: 0.75rem 1.5rem;
+            border-radius: 12px;
+            font-weight: 600;
+            font-size: 0.875rem;
+            border: 1px solid var(--border);
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+
+        .btn-secondary:hover {
+            background: var(--surface);
+            border-color: var(--primary);
+        }
+
+        /* Professional Trading Chart Styles */
+        .trading-chart-container {
+            background: linear-gradient(180deg, var(--surface) 0%, rgba(17, 24, 39, 0.95) 100%);
+            border-radius: 20px;
+            border: 1px solid var(--border);
+            padding: 1.5rem;
+            position: relative;
+            overflow: hidden;
+        }
+
+        .trading-chart-container::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, var(--primary), transparent);
+        }
+
+        .chart-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+            flex-wrap: wrap;
+            gap: 0.75rem;
+        }
+
+        .chart-price-display {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .chart-current-price {
+            font-size: 2rem;
+            font-weight: 900;
+            letter-spacing: -0.02em;
+        }
+
+        .chart-price-change {
+            font-size: 0.875rem;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 0.25rem;
+        }
+
+        .time-range-selector {
+            display: flex;
+            gap: 0.25rem;
+            background: rgba(31, 41, 55, 0.6);
+            padding: 4px;
+            border-radius: 12px;
+            border: 1px solid rgba(255, 255, 255, 0.05);
+        }
+
+        .time-btn {
+            padding: 0.5rem 0.85rem;
+            font-size: 0.75rem;
+            font-weight: 700;
+            color: var(--text-muted);
+            background: transparent;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .time-btn:hover {
+            color: var(--text);
+            background: rgba(255, 255, 255, 0.05);
+        }
+
+        .time-btn.active {
+            background: var(--primary);
+            color: white;
+            box-shadow: 0 2px 8px rgba(37, 99, 235, 0.4);
+        }
+
+        .chart-canvas-wrapper {
+            position: relative;
+            height: 380px;
+            margin: 0 -0.5rem;
+        }
+
+        .chart-overlay-stats {
+            position: absolute;
+            top: 0.5rem;
+            right: 0.5rem;
+            display: flex;
+            flex-direction: column;
+            gap: 0.25rem;
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            text-align: right;
+            z-index: 10;
+            background: rgba(17, 24, 39, 0.8);
+            padding: 0.5rem 0.75rem;
+            border-radius: 8px;
+            backdrop-filter: blur(8px);
+        }
+
+        .chart-stat-row {
+            display: flex;
+            justify-content: space-between;
+            gap: 1rem;
+        }
+
+        .chart-stat-label {
+            color: var(--text-muted);
+        }
+
+        .chart-stat-value {
+            font-weight: 600;
+            color: var(--text);
+        }
+
+        .chart-volume-bar {
+            height: 60px;
+            margin-top: 0.5rem;
+            opacity: 0.6;
+        }
+
+        .chart-crosshair-tooltip {
+            position: absolute;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 0.5rem 0.75rem;
+            font-size: 0.75rem;
+            pointer-events: none;
+            z-index: 100;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+            display: none;
+        }
+
+        .prediction-line {
+            stroke-dasharray: 8, 4;
+            animation: dashMove 1s linear infinite;
+        }
+
+        @keyframes dashMove {
+            0% {
+                stroke-dashoffset: 0;
+            }
+
+            100% {
+                stroke-dashoffset: 12;
+            }
+        }
+
+        /* Chart gradient area fill animation */
+        .chart-area-gradient {
+            animation: gradientPulse 3s ease-in-out infinite;
+        }
+
+        @keyframes gradientPulse {
+
+            0%,
+            100% {
+                opacity: 0.15;
+            }
+
+            50% {
+                opacity: 0.25;
+            }
+        }
+
+        /* Responsive adjustments for chart */
+        @media (max-width: 640px) {
+            .time-range-selector {
+                width: 100%;
+                justify-content: center;
+            }
+
+            .time-btn {
+                padding: 0.5rem 0.6rem;
+                font-size: 0.65rem;
+            }
+
+            .chart-current-price {
+                font-size: 1.5rem;
+            }
+
+            .chart-canvas-wrapper {
+                height: 280px;
+            }
+        }
+
+        /* Status badge */
+        .status-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 0.35rem 0.85rem;
+            border-radius: 20px;
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .status-live {
+            background: rgba(16, 185, 129, 0.15);
+            color: var(--success);
+        }
+
+        .pulse-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 50%;
+            background: var(--success);
+            animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+        }
+
+        @keyframes pulse {
+
+            0%,
+            100% {
+                opacity: 1;
+            }
+
+            50% {
+                opacity: 0.5;
+            }
+        }
+
+        /* Logo styling */
+        .logo {
+            background: linear-gradient(135deg, var(--primary) 0%, #7c3aed 100%);
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 1.25rem;
+            color: white;
+            box-shadow: 0 4px 12px rgba(37, 99, 235, 0.4);
+        }
+
+        /* Verdict cards */
+        .verdict-bullish {
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.15) 0%, rgba(16, 185, 129, 0.05) 100%);
+            border: 1px solid rgba(16, 185, 129, 0.3);
+        }
+
+        .verdict-bearish {
+            background: linear-gradient(135deg, rgba(239, 68, 68, 0.15) 0%, rgba(239, 68, 68, 0.05) 100%);
+            border: 1px solid rgba(239, 68, 68, 0.3);
+        }
+
+        .verdict-neutral {
+            background: linear-gradient(135deg, rgba(245, 158, 11, 0.15) 0%, rgba(245, 158, 11, 0.05) 100%);
+            border: 1px solid rgba(245, 158, 11, 0.3);
+        }
+
+        /* Progress bar */
+        .progress-container {
+            background: var(--surface-light);
+            border-radius: 10px;
+            height: 8px;
+            overflow: hidden;
+        }
+
+        .progress-bar {
+            height: 100%;
+            border-radius: 10px;
+            transition: width 0.5s ease;
+        }
+
+        /* Mobile menu */
+        .mobile-menu {
+            display: none;
+            position: fixed;
+            top: 72px;
+            left: 0;
+            right: 0;
+            background: rgba(17, 24, 39, 0.98);
+            backdrop-filter: blur(20px);
+            padding: 1.5rem;
+            border-bottom: 1px solid var(--border);
+            z-index: 40;
+            animation: slideDown 0.3s ease-out;
+        }
+
+        .mobile-menu.active {
+            display: block;
+        }
+
+        /* Responsive adjustments */
+        @media (max-width: 768px) {
+            .search-input {
+                width: 100%;
+            }
+
+            .search-input:focus {
+                width: 100%;
+            }
+
+            .fund-grid {
+                grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+            }
+
+            .modal-content {
+                width: 98%;
+                max-width: none;
+            }
+        }
     </style>
 </head>
-<body>
 
-    <nav class="navbar px-8 py-3 flex justify-between items-center">
+<body class="bg-animated">
+
+    <nav class="navbar px-8 py-4 flex justify-between items-center">
         <div class="flex items-center gap-3">
-            <div class="bg-blue-600 text-white w-8 h-8 rounded-lg flex items-center justify-center text-lg"><i class="fa-solid fa-layer-group"></i></div>
-            <div class="font-extrabold text-xl tracking-tight text-slate-800">ZenithPro <span class="text-blue-600">.AI</span></div>
-        </div>
-        <div class="relative">
-            <input type="text" id="searchInput" class="search-input pl-10" placeholder="Search any stock (e.g. TATASTEEL)..." onkeypress="handleSearch(event)">
-            <i class="fa-solid fa-search absolute left-4 top-3 text-slate-400"></i>
-        </div>
-        <div class="flex items-center gap-4">
-            <div class="text-right hidden md:block">
-                <div class="text-[10px] font-bold text-slate-400 uppercase tracking-wide">Market Status</div>
-                <div class="text-xs font-bold text-emerald-500 flex items-center justify-end gap-1"><span class="w-1.5 h-1.5 bg-emerald-500 rounded-full animate-pulse"></span> LIVE</div>
+            <div class="logo">
+                <i class="fa-solid fa-layer-group"></i>
             </div>
-            <button onclick="exportPortfolio()" class="hidden md:flex items-center gap-2 px-4 py-2 bg-slate-100 hover:bg-slate-200 rounded-lg text-sm font-semibold text-slate-700 transition">
-                <i class="fa-solid fa-download"></i> Export
+            <div class="font-black text-xl tracking-tight">
+                Zenith<span class="text-blue-500">Pro</span>
+                <span class="text-purple-500">.AI</span>
+            </div>
+        </div>
+
+        <div class="relative hidden md:block">
+            <input type="text" id="searchInput" class="search-input pl-12"
+                placeholder="Search stocks (e.g. TATASTEEL)..." onkeypress="handleSearch(event)">
+            <i class="fa-solid fa-search absolute left-5 top-4 text-slate-400"></i>
+        </div>
+
+        <div class="flex items-center gap-3">
+            <div class="status-badge status-live hidden md:flex">
+                <span class="pulse-dot"></span>
+                Market Live
+            </div>
+            <button onclick="toggleDarkMode()" class="btn-secondary hidden md:flex items-center gap-2"
+                title="Toggle Dark Mode">
+                <i class="fa-solid fa-moon"></i>
             </button>
-            <button onclick="toggleTheme()" class="w-10 h-10 bg-slate-100 rounded-full flex items-center justify-center text-slate-600 border border-slate-200 cursor-pointer hover:bg-slate-200" title="Toggle Dark Mode">
-                <i class="fa-solid fa-moon" id="theme-icon"></i>
+            <button onclick="clearPortfolio()" class="btn-secondary hidden md:flex items-center gap-2"
+                title="Clear Data">
+                <i class="fa-solid fa-trash"></i>
+                <span class="hidden lg:inline">Clear</span>
             </button>
-            <div class="w-10 h-10 bg-slate-100 rounded-full flex items-center justify-center text-slate-600 border border-slate-200 cursor-pointer hover:bg-slate-200"><i class="fa-solid fa-user"></i></div>
+            <button onclick="exportPortfolio()" class="btn-secondary hidden md:flex items-center gap-2">
+                <i class="fa-solid fa-download"></i>
+                Export
+            </button>
+            <button onclick="document.getElementById('file').click()" class="btn-primary flex items-center gap-2">
+                <i class="fa-solid fa-cloud-arrow-up"></i>
+                <span class="hidden md:inline">Import</span>
+            </button>
+            <button onclick="toggleMobileMenu()" class="btn-secondary md:hidden">
+                <i class="fa-solid fa-bars"></i>
+            </button>
         </div>
     </nav>
 
-    <div class="max-w-[1600px] mx-auto p-8 grid grid-cols-1 lg:grid-cols-4 gap-8">
-        
-        <div class="col-span-1 lg:col-span-4 grid grid-cols-1 md:grid-cols-4 gap-6">
-            <div class="card p-6">
-                <div class="text-xs font-bold text-slate-400 uppercase">Total Invested</div>
-                <div class="text-2xl font-black text-slate-800 mt-1" id="total-invested">₹0</div>
+    <!-- Mobile Menu -->
+    <div id="mobileMenu" class="mobile-menu">
+        <input type="text" id="searchInputMobile" class="search-input w-full mb-3 pl-12" placeholder="Search stocks..."
+            onkeypress="handleSearch(event)">
+        <div class="flex flex-col gap-2">
+            <div class="flex gap-2">
+                <button onclick="exportPortfolio()" class="btn-secondary flex-1 flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-download"></i>
+                    Export
+                </button>
+                <button onclick="clearPortfolio()" class="btn-secondary flex-1 flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-trash"></i>
+                    Clear
+                </button>
             </div>
-            <div class="card p-6">
-                <div class="text-xs font-bold text-slate-400 uppercase">Current Value</div>
-                <div class="text-2xl font-black text-blue-600 mt-1" id="current-value">₹0</div>
-            </div>
-            <div class="card p-6">
-                <div class="text-xs font-bold text-slate-400 uppercase">Overall P&L</div>
-                <div class="text-2xl font-black mt-1" id="total-profit">₹0</div>
-            </div>
-            <div class="card p-6">
-                <div class="text-xs font-bold text-slate-400 uppercase">Day's Change</div>
-                <div class="text-2xl font-black mt-1" id="day-profit">₹0</div>
-            </div>
-        </div>
-
-        <div class="col-span-1 lg:col-span-3 card overflow-hidden">
-            <div class="p-6 border-b border-slate-100 flex justify-between items-center bg-white">
-                <div>
-                    <h2 class="text-lg font-bold text-slate-800">Portfolio Holdings</h2>
-                    <p class="text-xs text-slate-500 mt-1" id="status-text">Upload portfolio to begin AI analysis</p>
-                </div>
-                <div class="flex gap-2">
-                    <input type="text" id="filterInput" class="filter-input hidden" placeholder="Filter stocks..." onkeyup="filterTable()">
-                    <button onclick="document.getElementById('filterInput').classList.toggle('hidden')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 px-4 py-2.5 rounded-lg font-semibold text-sm transition flex items-center gap-2">
-                        <i class="fa-solid fa-filter"></i> Filter
-                    </button>
-                    <button onclick="document.getElementById('file').click()" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-full font-bold text-sm shadow-lg shadow-blue-200 transition flex items-center gap-2">
-                        <i class="fa-solid fa-cloud-arrow-up"></i> Import Portfolio
-                    </button>
+            <div class="flex gap-2">
+                <button onclick="toggleDarkMode()" class="btn-secondary flex-1 flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-moon"></i>
+                    Dark Mode
+                </button>
+                <div class="status-badge status-live flex-1 justify-center">
+                    <span class="pulse-dot"></span>
+                    Market Live
                 </div>
             </div>
-            <div class="overflow-x-auto">
-                <table id="portfolio-table">
-                    <thead>
-                        <tr>
-                            <th class="sortable" onclick="sortTable(0)">Instrument <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
-                            <th class="sortable" onclick="sortTable(1)">Qty <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
-                            <th class="sortable" onclick="sortTable(2)">Avg <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
-                            <th class="sortable" onclick="sortTable(3)">LTP <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
-                            <th class="sortable" onclick="sortTable(4)">Value <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
-                            <th class="sortable" onclick="sortTable(5)">P&L <i class="fa-solid fa-sort text-xs opacity-50"></i></th>
-                            <th>Action</th>
-                        </tr>
-                    </thead>
-                    <tbody id="table-body">
-                        <tr><td colspan="7" class="text-center py-16 text-slate-400"><i class="fa-solid fa-folder-open text-4xl mb-4 opacity-20"></i><br>No Data Available</td></tr>
-                    </tbody>
-                </table>
-            </div>
         </div>
-
-        <div class="flex flex-col gap-6">
-            <input type="file" id="file" hidden onchange="handleUpload()">
-            <div class="card p-6">
-                <h3 class="font-bold text-slate-800 mb-6 text-sm">Asset Allocation</h3>
-                <div class="h-64 relative"><canvas id="allocationChart"></canvas></div>
-            </div>
-            <div class="card p-6 bg-gradient-to-br from-blue-600 to-indigo-700 text-white border-none">
-                <div class="text-2xl mb-2"><i class="fa-solid fa-robot"></i></div>
-                <h3 class="font-bold text-lg">AI Assistant</h3>
-                <p class="text-blue-100 text-sm mt-2 leading-relaxed">Your portfolio is being monitored by our advanced Hybrid AI model with 300+ decision trees.</p>
-            </div>
-        </div>
-
     </div>
 
+    <div class="max-w-[1800px] mx-auto p-4 md:p-8">
+
+        <!-- Stats Grid -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6 mb-8">
+            <div class="card p-6">
+                <div class="text-xs font-bold text-slate-400 uppercase tracking-wide mb-2">Total Invested</div>
+                <div class="text-2xl md:text-3xl font-black text-slate-200" id="total-invested">₹0</div>
+                <div class="mt-2 text-xs text-slate-500">Initial Capital</div>
+            </div>
+            <div class="card p-6">
+                <div class="text-xs font-bold text-slate-400 uppercase tracking-wide mb-2">Current Value</div>
+                <div class="text-2xl md:text-3xl font-black text-blue-500" id="current-value">₹0</div>
+                <div class="mt-2 text-xs text-slate-500">Market Value</div>
+            </div>
+            <div class="card p-6">
+                <div class="text-xs font-bold text-slate-400 uppercase tracking-wide mb-2">Overall P&L</div>
+                <div class="text-2xl md:text-3xl font-black" id="total-profit">₹0</div>
+                <div class="mt-2 text-xs text-slate-500" id="pnl-percent">0%</div>
+            </div>
+            <div class="card p-6">
+                <div class="text-xs font-bold text-slate-400 uppercase tracking-wide mb-2">Day's Change</div>
+                <div class="text-2xl md:text-3xl font-black" id="day-profit">₹0</div>
+                <div class="mt-2 text-xs text-slate-500">Today's Movement</div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-4 gap-8">
+
+            <!-- Portfolio Table -->
+            <div class="col-span-1 lg:col-span-3 card overflow-hidden">
+                <div
+                    class="p-6 border-b border-slate-700 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gradient-to-r from-slate-800/50 to-transparent">
+                    <div>
+                        <h2 class="text-xl font-bold text-slate-100 flex items-center gap-2">
+                            <i class="fa-solid fa-briefcase text-blue-500"></i>
+                            Portfolio Holdings
+                        </h2>
+                        <p class="text-sm text-slate-400 mt-1" id="status-text">Upload portfolio to begin AI analysis
+                        </p>
+                    </div>
+                    <div class="flex gap-2 w-full md:w-auto">
+                        <input type="text" id="filterInput" class="filter-input hidden" placeholder="Filter stocks..."
+                            onkeyup="filterTable()">
+                        <button onclick="document.getElementById('filterInput').classList.toggle('hidden')"
+                            class="btn-secondary flex items-center gap-2 flex-1 md:flex-initial">
+                            <i class="fa-solid fa-filter"></i>
+                            <span class="hidden md:inline">Filter</span>
+                        </button>
+                        <button onclick="refreshAllPrices()"
+                            class="btn-secondary flex items-center gap-2 flex-1 md:flex-initial" title="Refresh Prices">
+                            <i class="fa-solid fa-sync-alt"></i>
+                            <span class="hidden md:inline">Refresh</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="overflow-x-auto">
+                    <table id="portfolio-table">
+                        <thead>
+                            <tr>
+                                <th class="sortable" onclick="sortTable(0)">Instrument <i
+                                        class="fa-solid fa-sort text-xs opacity-50 ml-1"></i></th>
+                                <th class="sortable" onclick="sortTable(1)">Qty <i
+                                        class="fa-solid fa-sort text-xs opacity-50 ml-1"></i></th>
+                                <th class="sortable" onclick="sortTable(2)">Avg Price <i
+                                        class="fa-solid fa-sort text-xs opacity-50 ml-1"></i></th>
+                                <th class="sortable" onclick="sortTable(3)">LTP <i
+                                        class="fa-solid fa-sort text-xs opacity-50 ml-1"></i></th>
+                                <th class="sortable" onclick="sortTable(4)">Value <i
+                                        class="fa-solid fa-sort text-xs opacity-50 ml-1"></i></th>
+                                <th class="sortable" onclick="sortTable(5)">P&L <i
+                                        class="fa-solid fa-sort text-xs opacity-50 ml-1"></i></th>
+                                <th>Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="table-body">
+                            <tr>
+                                <td colspan="7" class="text-center py-20">
+                                    <i class="fa-solid fa-folder-open text-5xl mb-4 opacity-10"></i>
+                                    <br>
+                                    <span class="text-slate-500 text-lg">No Portfolio Data</span>
+                                    <br>
+                                    <span class="text-slate-600 text-sm">Upload a CSV file to get started</span>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- Sidebar -->
+            <div class="flex flex-col gap-6">
+                <input type="file" id="file" hidden onchange="handleUpload()">
+
+                <!-- Chart Card -->
+                <div class="card p-6">
+                    <h3 class="font-bold text-slate-200 mb-6 text-sm uppercase tracking-wide flex items-center gap-2">
+                        <i class="fa-solid fa-chart-pie text-blue-500"></i>
+                        Asset Allocation
+                    </h3>
+                    <div class="h-64 relative">
+                        <canvas id="allocationChart"></canvas>
+                    </div>
+                </div>
+
+                <!-- Performance Card -->
+                <div class="card p-6">
+                    <h3 class="font-bold text-slate-200 mb-4 text-sm uppercase tracking-wide flex items-center gap-2">
+                        <i class="fa-solid fa-chart-line text-green-500"></i>
+                        Performance
+                    </h3>
+                    <div class="space-y-3">
+                        <div>
+                            <div class="flex justify-between text-xs mb-1">
+                                <span class="text-slate-400">Return %</span>
+                                <span class="text-slate-200 font-bold" id="performance-return">0%</span>
+                            </div>
+                            <div class="progress-container">
+                                <div id="performance-bar"
+                                    class="progress-bar bg-gradient-to-r from-green-500 to-blue-500" style="width: 0%">
+                                </div>
+                            </div>
+                        </div>
+                        <div class="flex justify-between text-sm">
+                            <span class="text-slate-400">Best Performer</span>
+                            <span class="text-green-400 font-bold" id="best-performer">-</span>
+                        </div>
+                        <div class="flex justify-between text-sm">
+                            <span class="text-slate-400">Worst Performer</span>
+                            <span class="text-red-400 font-bold" id="worst-performer">-</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- AI Card -->
+                <div class="card p-6 bg-gradient-to-br from-blue-600/20 to-purple-700/20 border-blue-500/30">
+                    <div class="text-3xl mb-3">
+                        <i class="fa-solid fa-robot text-blue-400"></i>
+                    </div>
+                    <h3 class="font-bold text-xl text-blue-300">AI Assistant</h3>
+                    <p class="text-blue-200/80 text-sm mt-3 leading-relaxed">
+                        Your portfolio is monitored 24/7 by our advanced Hybrid AI with 300+ decision trees and
+                        real-time market analysis.
+                    </p>
+                    <div class="mt-4 pt-4 border-t border-blue-500/20 flex items-center gap-2 text-xs text-blue-300">
+                        <i class="fa-solid fa-shield-halved"></i>
+                        <span>Enterprise-Grade Security</span>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+    <!-- Search Modal -->
     <div class="modal-overlay" id="searchModal" onclick="if(event.target === this) closeSearch()">
         <div class="modal-content relative">
-            <button onclick="closeSearch()" class="absolute top-4 right-4 w-8 h-8 bg-slate-100 rounded-full hover:bg-slate-200 flex items-center justify-center text-slate-600"><i class="fa-solid fa-times"></i></button>
+            <button onclick="closeSearch()"
+                class="absolute top-4 right-4 w-10 h-10 bg-slate-700 rounded-full hover:bg-slate-600 flex items-center justify-center text-slate-300 z-10 transition">
+                <i class="fa-solid fa-times"></i>
+            </button>
             <div id="searchContent">
-                <div class="p-12 text-center text-slate-400"><i class="fa-solid fa-circle-notch fa-spin text-4xl"></i><br><br>Analyzing Market Data...</div>
+                <div class="p-16 text-center text-slate-400">
+                    <div class="loading-spinner mx-auto mb-6"></div>
+                    <div class="text-lg font-bold text-slate-300">Analyzing Market Data...</div>
+                    <div class="text-sm mt-2">Fetching real-time predictions</div>
+                </div>
             </div>
         </div>
     </div>
 
+    <!-- Toast -->
     <div id="toast" class="toast"></div>
 
     <script>
-        let portfolioData = []; let chartInstance = null; let sortDirection = {};
-        
+        // --- LOCAL STORAGE KEYS ---
+        const PORTFOLIO_STORAGE_KEY = 'zenith_portfolio_data';
+
+        // --- LOAD PORTFOLIO FROM STORAGE ---
+        function loadPortfolioFromStorage() {
+            try {
+                const saved = localStorage.getItem(PORTFOLIO_STORAGE_KEY);
+                if (saved) {
+                    return JSON.parse(saved);
+                }
+            } catch (e) {
+                console.error('Failed to load portfolio from storage:', e);
+            }
+            return [];
+        }
+
+        // --- SAVE PORTFOLIO TO STORAGE ---
+        function savePortfolioToStorage() {
+            try {
+                localStorage.setItem(PORTFOLIO_STORAGE_KEY, JSON.stringify(portfolioData));
+            } catch (e) {
+                console.error('Failed to save portfolio to storage:', e);
+            }
+        }
+
+        let portfolioData = loadPortfolioFromStorage();
+        let chartInstance = null;
+        let priceChartInstance = null;
+        let sortDirection = {};
+
+        // --- MOBILE MENU TOGGLE ---
+        function toggleMobileMenu() {
+            document.getElementById('mobileMenu').classList.toggle('active');
+        }
+
         // --- TOAST NOTIFICATIONS ---
         function showToast(message, type = 'success') {
             const toast = document.getElementById('toast');
-            toast.textContent = message;
+            toast.innerHTML = `
+                <div class="flex items-center gap-3">
+                    <i class="fa-solid ${type === 'success' ? 'fa-check-circle text-green-500' : 'fa-exclamation-circle text-red-500'}"></i>
+                    <span>${message}</span>
+                </div>
+            `;
             toast.className = `toast ${type} show`;
-            setTimeout(() => toast.classList.remove('show'), 3000);
+            setTimeout(() => toast.classList.remove('show'), 3500);
         }
-        
-        // --- THEME TOGGLE ---
-        function toggleTheme() {
-            document.body.classList.toggle('dark');
-            const icon = document.getElementById('theme-icon');
-            icon.classList.toggle('fa-moon');
-            icon.classList.toggle('fa-sun');
-            localStorage.setItem('theme', document.body.classList.contains('dark') ? 'dark' : 'light');
-        }
-        
-        // Load saved theme
-        if (localStorage.getItem('theme') === 'dark') {
-            document.body.classList.add('dark');
-            document.getElementById('theme-icon').classList.replace('fa-moon', 'fa-sun');
-        }
-        
+
         // --- EXPORT FUNCTIONALITY ---
         function exportPortfolio() {
             if (portfolioData.length === 0) {
@@ -203,11 +1093,11 @@
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `portfolio_${new Date().toISOString().split('T')[0]}.csv`;
+            a.download = `zenith_portfolio_${new Date().toISOString().split('T')[0]}.csv`;
             a.click();
             showToast('Portfolio exported successfully', 'success');
         }
-        
+
         // --- TABLE FILTERING ---
         function filterTable() {
             const filter = document.getElementById('filterInput').value.toLowerCase();
@@ -217,14 +1107,14 @@
                 row.style.display = text.includes(filter) ? '' : 'none';
             });
         }
-        
+
         // --- TABLE SORTING ---
         function sortTable(col) {
             const tbody = document.getElementById('table-body');
-            const rows = Array.from(tbody.querySelectorAll('tr'));
+            const rows = Array.from(tbody.querySelectorAll('tr:not(.detail-row)'));
             const dir = sortDirection[col] || 'asc';
             sortDirection[col] = dir === 'asc' ? 'desc' : 'asc';
-            
+
             rows.sort((a, b) => {
                 const aVal = a.cells[col]?.textContent.trim() || '';
                 const bVal = b.cells[col]?.textContent.trim() || '';
@@ -235,364 +1125,1049 @@
                 }
                 return dir === 'asc' ? aVal.localeCompare(bVal) : bVal.localeCompare(aVal);
             });
-            
-            rows.forEach(row => tbody.appendChild(row));
+
+            tbody.innerHTML = '';
+            rows.forEach((row, idx) => {
+                tbody.appendChild(row);
+                const stockIdx = portfolioData.findIndex(s => s.symbol.replace('.NS', '') === row.cells[0].textContent.split('\n')[0].trim());
+                const detailRow = document.getElementById(`detail-${stockIdx}`);
+                if (detailRow) tbody.appendChild(detailRow);
+            });
+        }
+
+        // --- REFRESH ALL PRICES ---
+        async function refreshAllPrices() {
+            if (portfolioData.length === 0) {
+                showToast('No portfolio data to refresh', 'error');
+                return;
+            }
+
+            showToast('Refreshing prices...', 'success');
+            const statusText = document.getElementById('status-text');
+            statusText.textContent = 'Updating prices...';
+
+            // Re-fetch all stock data
+            for (let i = 0; i < portfolioData.length; i++) {
+                const stock = portfolioData[i];
+                try {
+                    const response = await fetch('/analyze', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ticker: stock.symbol, buy_price: stock.avg })
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        const currentPrice = parseFloat(data.current_price.replace('₹', ''));
+                        stock.current = currentPrice * stock.qty;
+                    }
+                } catch (error) {
+                    console.error(`Failed to refresh ${stock.symbol}:`, error);
+                }
+            }
+
+            updateDashboard();
+            showToast('Prices refreshed successfully', 'success');
+        }
+
+        // --- UPDATE PERFORMANCE METRICS ---
+        function updatePerformanceMetrics() {
+            if (portfolioData.length === 0) return;
+
+            let bestStock = null;
+            let worstStock = null;
+            let maxGain = -Infinity;
+            let maxLoss = Infinity;
+
+            portfolioData.forEach(stock => {
+                const pnl = ((stock.current - stock.invested) / stock.invested) * 100;
+
+                if (pnl > maxGain) {
+                    maxGain = pnl;
+                    bestStock = stock;
+                }
+
+                if (pnl < maxLoss) {
+                    maxLoss = pnl;
+                    worstStock = stock;
+                }
+            });
+
+            const totalInvested = portfolioData.reduce((sum, s) => sum + s.invested, 0);
+            const totalCurrent = portfolioData.reduce((sum, s) => sum + s.current, 0);
+            const totalReturn = ((totalCurrent - totalInvested) / totalInvested) * 100;
+
+            document.getElementById('performance-return').textContent = totalReturn.toFixed(2) + '%';
+            document.getElementById('performance-bar').style.width = Math.min(100, Math.max(0, totalReturn + 50)) + '%';
+
+            if (bestStock) {
+                document.getElementById('best-performer').textContent =
+                    `${bestStock.symbol.replace('.NS', '')} (+${maxGain.toFixed(2)}%)`;
+            }
+
+            if (worstStock) {
+                document.getElementById('worst-performer').textContent =
+                    `${worstStock.symbol.replace('.NS', '')} (${maxLoss.toFixed(2)}%)`;
+            }
         }
 
         // --- SEARCH FUNCTIONALITY ---
         async function handleSearch(e) {
             if (e.key === 'Enter') {
-                const ticker = document.getElementById('searchInput').value.toUpperCase().trim();
+                const searchInput = e.target.id === 'searchInputMobile' ?
+                    document.getElementById('searchInputMobile') :
+                    document.getElementById('searchInput');
+                const ticker = searchInput.value.trim().toUpperCase();
+
                 if (!ticker) {
                     showToast('Please enter a stock symbol', 'error');
                     return;
                 }
-                
+
                 document.getElementById('searchModal').classList.add('active');
-                document.getElementById('searchContent').innerHTML = `<div class="p-12 text-center text-slate-400"><i class="fa-solid fa-circle-notch fa-spin text-4xl text-blue-600"></i><br><br><span class="font-bold text-slate-700">Analyzing ${ticker}...</span><br>Fetching Predictions</div>`;
-                
+
                 try {
-                    const res = await fetch('/analyze', {
+                    const response = await fetch('/analyze', {
                         method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
-                        body: JSON.stringify({ ticker: ticker, buy_price: 0 })
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ticker, buy_price: 0 })
                     });
-                    const data = await res.json();
-                    
-                    if (data.error) {
-                        document.getElementById('searchContent').innerHTML = `<div class="p-12 text-center text-red-500 font-bold"><i class="fa-solid fa-circle-exclamation text-4xl mb-2"></i><br>${data.error}</div>`;
-                        showToast(data.error, 'error');
-                    } else {
-                        const dummyDiv = document.createElement('div');
-                        fillPanelLogic(dummyDiv, data, 'search'); 
-                        document.getElementById('searchContent').innerHTML = dummyDiv.innerHTML;
-                        setTimeout(() => switchTab('search', 'ai', document.querySelector('#searchContent .tab-btn')), 50);
-                        showToast(`Analysis complete for ${ticker}`, 'success');
-                    }
-                } catch (e) {
-                    showToast('Search failed. Please try again.', 'error');
-                    console.error('Search error:', e);
+
+                    if (!response.ok) throw new Error('Analysis failed');
+
+                    const data = await response.json();
+                    if (data.error) throw new Error(data.error);
+
+                    displayAnalysis(data);
+                } catch (error) {
+                    showToast(error.message || 'Failed to analyze stock', 'error');
+                    closeSearch();
                 }
             }
         }
-        function closeSearch() { document.getElementById('searchModal').classList.remove('active'); }
 
-        // --- UPLOAD & AUTO-START ---
+        function closeSearch() {
+            document.getElementById('searchModal').classList.remove('active');
+        }
+
+        // --- DISPLAY ANALYSIS ---
+        function displayAnalysis(data) {
+            const verdictClass = data.verdict_class === 'buy' ? 'verdict-bullish' :
+                data.verdict_class === 'sell' ? 'verdict-bearish' : 'verdict-neutral';
+
+            const html = `
+                <div class="p-8">
+                    <!-- Header -->
+                    <div class="mb-8">
+                        <div class="flex items-center justify-between mb-4">
+                            <h2 class="text-3xl font-black">${data.ticker}</h2>
+                            <div class="text-right">
+                                <div class="text-3xl font-black text-blue-500">${data.current_price}</div>
+                                <div class="text-sm ${data.day_change >= 0 ? 'text-green-500' : 'text-red-500'}">
+                                    ${data.day_change >= 0 ? '+' : ''}${data.day_change.toFixed(2)} (${data.pnl})
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <!-- AI Verdict -->
+                        <div class="card ${verdictClass} p-6">
+                            <div class="flex items-center justify-between">
+                                <div>
+                                    <div class="text-sm text-slate-400 uppercase mb-2">AI Verdict</div>
+                                    <div class="text-2xl font-black">${data.verdict}</div>
+                                </div>
+                                <div class="text-center">
+                                    <div class="text-4xl font-black">${data.confidence}</div>
+                                    <div class="text-sm text-slate-400">Confidence</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Tabs -->
+                    <div class="border-b border-slate-700 mb-6 flex overflow-x-auto">
+                        <div class="tab-btn active" onclick="switchTab('predictions')">Predictions</div>
+                        <div class="tab-btn" onclick="switchTab('fundamentals')">Fundamentals</div>
+                        <div class="tab-btn" onclick="switchTab('technicals')">Technicals</div>
+                        <div class="tab-btn" onclick="switchTab('proscons')">Analysis</div>
+                        ${data.news && data.news.length > 0 ? '<div class="tab-btn" onclick="switchTab(\'news\')">News</div>' : ''}
+                    </div>
+
+                    <!-- Tab Content -->
+                    <div id="tab-predictions" class="tab-content active">
+                        <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
+                            <i class="fa-solid fa-brain text-purple-500"></i>
+                            AI Price Predictions (${data.predictions.Model_Type})
+                        </h3>
+                        
+                        <!-- Professional Trading Chart -->
+                        <div class="trading-chart-container mb-6">
+                            <div class="chart-header">
+                                <div class="chart-price-display">
+                                    <div class="chart-current-price" id="chartCurrentPrice">${data.current_price}</div>
+                                    <div class="chart-price-change ${data.day_change >= 0 ? 'text-green-500' : 'text-red-500'}" id="chartPriceChange">
+                                        <i class="fa-solid ${data.day_change >= 0 ? 'fa-arrow-up' : 'fa-arrow-down'}"></i>
+                                        ${data.day_change >= 0 ? '+' : ''}${data.day_change.toFixed(2)} (${data.pnl})
+                                    </div>
+                                </div>
+                                <div class="time-range-selector">
+                                    <button class="time-btn" data-range="1d" onclick="setChartRange('1d')">1D</button>
+                                    <button class="time-btn" data-range="5d" onclick="setChartRange('5d')">5D</button>
+                                    <button class="time-btn active" data-range="1m" onclick="setChartRange('1m')">1M</button>
+                                    <button class="time-btn" data-range="3m" onclick="setChartRange('3m')">3M</button>
+                                    <button class="time-btn" data-range="6m" onclick="setChartRange('6m')">6M</button>
+                                    <button class="time-btn" data-range="1y" onclick="setChartRange('1y')">1Y</button>
+                                    <button class="time-btn" data-range="5y" onclick="setChartRange('5y')">5Y</button>
+                                    <button class="time-btn" data-range="all" onclick="setChartRange('all')">ALL</button>
+                                </div>
+                            </div>
+                            <div class="chart-canvas-wrapper">
+                                <div class="chart-overlay-stats" id="chartOverlayStats">
+                                    <div class="chart-stat-row">
+                                        <span class="chart-stat-label">Open</span>
+                                        <span class="chart-stat-value" id="statOpen">-</span>
+                                    </div>
+                                    <div class="chart-stat-row">
+                                        <span class="chart-stat-label">High</span>
+                                        <span class="chart-stat-value text-green-400" id="statHigh">-</span>
+                                    </div>
+                                    <div class="chart-stat-row">
+                                        <span class="chart-stat-label">Low</span>
+                                        <span class="chart-stat-value text-red-400" id="statLow">-</span>
+                                    </div>
+                                    <div class="chart-stat-row">
+                                        <span class="chart-stat-label">Vol</span>
+                                        <span class="chart-stat-value" id="statVolume">-</span>
+                                    </div>
+                                </div>
+                                <canvas id="priceChart"></canvas>
+                            </div>
+                        </div>
+                        
+                        
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                            <div class="card p-6">
+                                <div class="text-xs text-slate-400 uppercase mb-2">7-Day Forecast</div>
+                                <div class="text-2xl font-black ${parseFloat(data.predictions.Return_7D) >= 0 ? 'text-green-500' : 'text-red-500'}">
+                                    ${data.predictions.Target_7D}
+                                </div>
+                                <div class="text-sm mt-2">
+                                    Expected Return: <span class="font-bold">${data.predictions.Return_7D}</span>
+                                </div>
+                                <div class="text-xs text-slate-500 mt-2">
+                                    Range: ${data.predictions.Target_7D_Lower} - ${data.predictions.Target_7D_Upper}
+                                </div>
+                                <div class="text-xs text-slate-400 mt-1">
+                                    Accuracy: ${data.predictions.Model_Accuracy_7D} (${data.predictions.Confidence_7D})
+                                </div>
+                            </div>
+                            
+                            <div class="card p-6">
+                                <div class="text-xs text-slate-400 uppercase mb-2">30-Day Forecast</div>
+                                <div class="text-2xl font-black ${parseFloat(data.predictions.Return_30D) >= 0 ? 'text-green-500' : 'text-red-500'}">
+                                    ${data.predictions.Target_30D}
+                                </div>
+                                <div class="text-sm mt-2">
+                                    Expected Return: <span class="font-bold">${data.predictions.Return_30D}</span>
+                                </div>
+                                <div class="text-xs text-slate-500 mt-2">
+                                    Range: ${data.predictions.Target_30D_Lower} - ${data.predictions.Target_30D_Upper}
+                                </div>
+                                <div class="text-xs text-slate-400 mt-1">
+                                    Accuracy: ${data.predictions.Model_Accuracy_30D} (${data.predictions.Confidence_30D})
+                                </div>
+                            </div>
+                        </div>
+                        
+                        <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+                            <div class="fund-box">
+                                <div class="fund-lbl">Recommendation</div>
+                                <div class="fund-val text-lg">${data.predictions.Action}</div>
+                            </div>
+                            <div class="fund-box">
+                                <div class="fund-lbl">Long-term Trend</div>
+                                <div class="fund-val text-lg">${data.predictions.Long_Term}</div>
+                            </div>
+                            <div class="fund-box">
+                                <div class="fund-lbl">Model Type</div>
+                                <div class="fund-val text-sm">${data.predictions.Model_Type}</div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="tab-fundamentals" class="tab-content">
+                        <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
+                            <i class="fa-solid fa-building text-blue-500"></i>
+                            Fundamental Analysis
+                        </h3>
+                        
+                        <div class="mb-6">
+                            <h4 class="text-sm font-bold text-slate-400 uppercase mb-3">Company Overview</h4>
+                            <div class="fund-grid">
+                                ${Object.entries(data.overview).map(([k, v]) => `
+                                    <div class="fund-box">
+                                        <div class="fund-lbl">${k}</div>
+                                        <div class="fund-val">${v}</div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                        
+                        <div class="mb-6">
+                            <h4 class="text-sm font-bold text-slate-400 uppercase mb-3">Shareholding Pattern</h4>
+                            <div class="fund-grid">
+                                ${Object.entries(data.shareholding).map(([k, v]) => `
+                                    <div class="fund-box">
+                                        <div class="fund-lbl">${k}</div>
+                                        <div class="fund-val">${v}</div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                        
+                        <div>
+                            <h4 class="text-sm font-bold text-slate-400 uppercase mb-3">Quarterly Results</h4>
+                            <div class="fund-grid">
+                                ${Object.entries(data.quarterly).map(([k, v]) => `
+                                    <div class="fund-box">
+                                        <div class="fund-lbl">${k}</div>
+                                        <div class="fund-val">${v}</div>
+                                    </div>
+                                `).join('')}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="tab-technicals" class="tab-content">
+                        <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
+                            <i class="fa-solid fa-chart-line text-yellow-500"></i>
+                            Technical Indicators
+                        </h3>
+                        
+                        <div class="fund-grid">
+                            ${Object.entries(data.technical_indicators).map(([k, v]) => `
+                                <div class="fund-box">
+                                    <div class="fund-lbl">${k.replace(/_/g, ' ')}</div>
+                                    <div class="fund-val">${v}</div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+
+                    <div id="tab-proscons" class="tab-content">
+                        <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
+                            <i class="fa-solid fa-balance-scale text-green-500"></i>
+                            Detailed Analysis
+                        </h3>
+                        
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                            <div>
+                                <h4 class="text-sm font-bold text-green-400 uppercase mb-3 flex items-center gap-2">
+                                    <i class="fa-solid fa-thumbs-up"></i>
+                                    Strengths
+                                </h4>
+                                <ul class="space-y-2">
+                                    ${data.pros.map(pro => `
+                                        <li class="flex items-start gap-2 text-sm">
+                                            <i class="fa-solid fa-check text-green-500 mt-1"></i>
+                                            <span>${pro}</span>
+                                        </li>
+                                    `).join('')}
+                                </ul>
+                            </div>
+                            
+                            <div>
+                                <h4 class="text-sm font-bold text-red-400 uppercase mb-3 flex items-center gap-2">
+                                    <i class="fa-solid fa-thumbs-down"></i>
+                                    Concerns
+                                </h4>
+                                <ul class="space-y-2">
+                                    ${data.cons.map(con => `
+                                        <li class="flex items-start gap-2 text-sm">
+                                            <i class="fa-solid fa-times text-red-500 mt-1"></i>
+                                            <span>${con}</span>
+                                        </li>
+                                    `).join('')}
+                                </ul>
+                            </div>
+                        </div>
+                    </div>
+
+                    ${data.news && data.news.length > 0 ? `
+                        <div id="tab-news" class="tab-content">
+                            <h3 class="font-bold text-lg mb-4 flex items-center gap-2">
+                                <i class="fa-solid fa-newspaper text-orange-500"></i>
+                                Latest News
+                            </h3>
+                            
+                            <div class="space-y-4">
+                                ${data.news.map(item => `
+                                    <a href="${item.link}" target="_blank" class="card p-4 block hover:border-blue-500 transition">
+                                        <div class="flex items-start gap-3">
+                                            <span class="text-2xl">${item.label}</span>
+                                            <div class="flex-1">
+                                                <div class="text-sm font-semibold text-slate-200">${item.title}</div>
+                                                <div class="text-xs text-slate-500 mt-1">Click to read more</div>
+                                            </div>
+                                            <i class="fa-solid fa-external-link-alt text-slate-600"></i>
+                                        </div>
+                                    </a>
+                                `).join('')}
+                            </div>
+                        </div>
+                    ` : ''}
+                </div>
+            `;
+
+            document.getElementById('searchContent').innerHTML = html;
+            // If history data is available, render interactive price chart
+            if (data.history && data.history.length) {
+                renderPriceChart(data.history, data);
+            }
+        }
+
+        function switchTab(tabName) {
+            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(content => content.classList.remove('active'));
+
+            event.target.classList.add('active');
+            document.getElementById(`tab-${tabName}`).classList.add('active');
+        }
+
+        // --- FILE UPLOAD ---
         async function handleUpload() {
-            const file = document.getElementById('file').files[0]; 
-            if(!file) {
-                showToast('Please select a file', 'error');
-                return;
-            }
-            
-            const fd = new FormData(); 
-            fd.append('file', file);
-            document.getElementById('status-text').innerText = "Parsing portfolio...";
-            showToast('Uploading and parsing portfolio...', 'success');
-            
+            const fileInput = document.getElementById('file');
+            const file = fileInput.files[0];
+
+            if (!file) return;
+
+            showToast('Uploading portfolio...', 'success');
+            document.getElementById('status-text').textContent = 'Processing file...';
+
+            const formData = new FormData();
+            formData.append('file', file);
+
             try {
-                const res = await fetch('/upload', {method:'POST', body:fd}); 
-                const data = await res.json();
-                if(data.error) { 
-                    showToast(data.error, 'error');
-                    document.getElementById('status-text').innerText = data.error;
-                } else {
-                    portfolioData = data.stocks.map(s => ({ 
-                        symbol: s.symbol, 
-                        qty: s.qty, 
-                        avg: s.avg_price, 
-                        invested: s.qty * s.avg_price, 
-                        current: s.qty * s.avg_price, 
-                        dayChange: 0, 
-                        analyzed: false 
-                    }));
-                    renderTable(); 
-                    updateStats(); 
-                    document.getElementById('status-text').innerText = "⚡ Running AI Analysis...";
-                    showToast(`Found ${portfolioData.length} stocks. Starting analysis...`, 'success');
-                    analyzeAll();
+                const response = await fetch('/upload', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                if (!response.ok) throw new Error('Upload failed');
+
+                const result = await response.json();
+
+                if (result.error) {
+                    showToast(result.error, 'error');
+                    return;
                 }
-            } catch(e) { 
-                showToast('Server error. Please try again.', 'error');
-                console.error('Upload error:', e);
+
+                portfolioData = result.stocks.map(s => ({
+                    symbol: s.symbol,
+                    qty: s.qty,
+                    avg: s.avg_price || 0,
+                    invested: s.qty * (s.avg_price || 0),
+                    current: 0
+                }));
+
+                showToast(`Loaded ${result.parsed_count} stocks. Fetching prices...`, 'success');
+
+                // Clear the table first
+                document.getElementById('table-body').innerHTML = '';
+
+                // Fetch and display prices progressively
+                await fetchAllPricesProgressive();
+
+            } catch (error) {
+                showToast(error.message || 'Upload failed', 'error');
+            }
+
+            fileInput.value = '';
+        }
+
+        // --- FETCH ALL PRICES PROGRESSIVELY ---
+        async function fetchAllPricesProgressive() {
+            const statusText = document.getElementById('status-text');
+
+            for (let i = 0; i < portfolioData.length; i++) {
+                const stock = portfolioData[i];
+                statusText.textContent = `Analyzing ${i + 1}/${portfolioData.length}: ${stock.symbol}`;
+
+                try {
+                    const response = await fetch('/analyze', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            ticker: stock.symbol,
+                            buy_price: stock.avg
+                        })
+                    });
+
+                    if (response.ok) {
+                        const data = await response.json();
+                        if (!data.error) {
+                            const currentPrice = parseFloat(data.current_price.replace('₹', ''));
+                            stock.current = currentPrice * stock.qty;
+                            stock.analysis = data;
+                        }
+                    }
+                } catch (error) {
+                    console.error(`Failed to fetch ${stock.symbol}:`, error);
+                }
+
+                // Update dashboard after each stock is fetched (progressive update)
+                updateDashboardProgressive();
+            }
+
+            showToast('Portfolio loaded successfully!', 'success');
+        }
+
+        // --- UPDATE DASHBOARD PROGRESSIVELY ---
+        function updateDashboardProgressive() {
+            const tbody = document.getElementById('table-body');
+
+            // Only add rows for stocks that have been analyzed
+            const analyzedStocks = portfolioData.filter(s => s.current > 0);
+
+            // Clear and rebuild only the analyzed rows
+            tbody.innerHTML = '';
+
+            let totalInvested = 0;
+            let totalCurrent = 0;
+            let totalDayChange = 0;
+
+            analyzedStocks.forEach((stock, idx) => {
+                const stockIdx = portfolioData.indexOf(stock);
+                totalInvested += stock.invested;
+                totalCurrent += stock.current;
+
+                const pnl = stock.current - stock.invested;
+                const pnlPct = stock.invested > 0 ? (pnl / stock.invested) * 100 : 0;
+                const pnlColor = pnl >= 0 ? 'text-green-500' : 'text-red-500';
+
+                if (stock.analysis && stock.analysis.day_change) {
+                    totalDayChange += stock.analysis.day_change * stock.qty;
+                }
+
+                const row = document.createElement('tr');
+                row.onclick = () => toggleDetails(stockIdx);
+                row.innerHTML = `
+                    <td class="font-semibold">${stock.symbol.replace('.NS', '')}</td>
+                    <td>${stock.qty}</td>
+                    <td>₹${stock.avg.toFixed(2)}</td>
+                    <td class="font-bold">₹${(stock.current / stock.qty).toFixed(2)}</td>
+                    <td>₹${stock.current.toFixed(2)}</td>
+                    <td class="${pnlColor} font-bold">
+                        ₹${pnl.toFixed(2)}
+                        <span class="text-xs block">(${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%)</span>
+                    </td>
+                    <td>
+                        <button onclick="event.stopPropagation(); showStockAnalysis('${stock.symbol}', ${stock.avg})" 
+                                class="btn-secondary py-2 px-4">
+                            <i class="fa-solid fa-chart-line"></i>
+                        </button>
+                    </td>
+                `;
+                tbody.appendChild(row);
+
+                // Detail row
+                const detailRow = document.createElement('tr');
+                detailRow.id = `detail-${stockIdx}`;
+                detailRow.className = 'detail-row';
+                detailRow.innerHTML = `
+                    <td colspan="7" class="bg-slate-800/50">
+                        <div class="p-4">
+                            <div class="text-xs text-slate-400 mb-2">Quick Stats</div>
+                            <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                                <div class="text-sm">
+                                    <span class="text-slate-500">Invested:</span>
+                                    <span class="font-bold ml-2">₹${stock.invested.toFixed(2)}</span>
+                                </div>
+                                <div class="text-sm">
+                                    <span class="text-slate-500">Current:</span>
+                                    <span class="font-bold ml-2">₹${stock.current.toFixed(2)}</span>
+                                </div>
+                                <div class="text-sm">
+                                    <span class="text-slate-500">P&L:</span>
+                                    <span class="font-bold ml-2 ${pnlColor}">₹${pnl.toFixed(2)}</span>
+                                </div>
+                                <div class="text-sm">
+                                    <span class="text-slate-500">Return:</span>
+                                    <span class="font-bold ml-2 ${pnlColor}">${pnlPct >= 0 ? '+' : ''}${pnlPct.toFixed(2)}%</span>
+                                </div>
+                            </div>
+                        </div>
+                    </td>
+                `;
+                tbody.appendChild(detailRow);
+            });
+
+            // Update stats
+            document.getElementById('total-invested').textContent = `₹${totalInvested.toFixed(2)}`;
+            document.getElementById('current-value').textContent = `₹${totalCurrent.toFixed(2)}`;
+
+            const totalPnl = totalCurrent - totalInvested;
+            const totalPnlPct = totalInvested > 0 ? (totalPnl / totalInvested) * 100 : 0;
+            const pnlColor = totalPnl >= 0 ? 'text-green-500' : 'text-red-500';
+
+            const pnlElement = document.getElementById('total-profit');
+            pnlElement.textContent = `₹${totalPnl.toFixed(2)}`;
+            pnlElement.className = `text-2xl md:text-3xl font-black ${pnlColor}`;
+
+            document.getElementById('pnl-percent').textContent = `${totalPnlPct >= 0 ? '+' : ''}${totalPnlPct.toFixed(2)}%`;
+
+            const dayPnlElement = document.getElementById('day-profit');
+            const dayColor = totalDayChange >= 0 ? 'text-green-500' : 'text-red-500';
+            dayPnlElement.textContent = `₹${totalDayChange.toFixed(2)}`;
+            dayPnlElement.className = `text-2xl md:text-3xl font-black ${dayColor}`;
+
+            document.getElementById('status-text').textContent = `${analyzedStocks.length}/${portfolioData.length} stocks analyzed`;
+
+            updateChart();
+            updatePerformanceMetrics();
+
+            // Save portfolio data to localStorage for persistence
+            savePortfolioToStorage();
+        }
+
+        // --- TOGGLE DETAIL ROW ---
+        function toggleDetails(idx) {
+            const detailRow = document.getElementById(`detail-${idx}`);
+            detailRow.classList.toggle('open');
+        }
+
+        // --- SHOW STOCK ANALYSIS ---
+        async function showStockAnalysis(symbol, avgPrice) {
+            document.getElementById('searchModal').classList.add('active');
+            document.getElementById('searchContent').innerHTML = `
+                <div class="p-16 text-center text-slate-400">
+                    <div class="loading-spinner mx-auto mb-6"></div>
+                    <div class="text-lg font-bold text-slate-300">Analyzing ${symbol}...</div>
+                </div>
+            `;
+
+            try {
+                const response = await fetch('/analyze', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ticker: symbol, buy_price: avgPrice })
+                });
+
+                if (!response.ok) throw new Error('Analysis failed');
+
+                const data = await response.json();
+                if (data.error) throw new Error(data.error);
+
+                displayAnalysis(data);
+            } catch (error) {
+                showToast(error.message || 'Failed to analyze stock', 'error');
+                closeSearch();
             }
         }
 
-        function renderTable() {
-            const tbody = document.getElementById('table-body'); tbody.innerHTML = "";
-            portfolioData.forEach((s, i) => {
-                tbody.innerHTML += `
-                    <tr class="hover:bg-slate-50 transition border-b border-slate-100 group">
-                        <td><div class="font-bold text-slate-800">${s.symbol.replace('.NS','')}</div><span class="text-xs font-bold text-slate-400 bg-slate-100 px-1.5 py-0.5 rounded">NSE</span></td>
-                        <td class="font-semibold text-slate-600">${s.qty}</td>
-                        <td class="text-slate-500">₹${s.avg.toLocaleString()}</td>
-                        <td id="ltp-${i}" class="font-bold text-slate-800">-</td>
-                        <td id="val-${i}" class="font-bold text-slate-800">-</td>
-                        <td id="pnl-${i}">-</td>
-                        <td><button id="btn-${i}" onclick="analyzeStock(${i})" class="bg-white border border-slate-200 text-blue-600 px-4 py-1.5 rounded-lg text-xs font-bold hover:bg-blue-50 hover:shadow-sm transition">Analyze</button></td>
-                    </tr>
-                    <tr id="detail-${i}" class="detail-row"><td colspan="7" class="p-0"><div id="panel-${i}" class="bg-slate-50 border-b border-slate-200 shadow-inner"></div></td></tr>`;
+        // --- UPDATE CHART ---
+        function updateChart() {
+            if (portfolioData.length === 0) return;
+
+            const labels = portfolioData.map(s => s.symbol.replace('.NS', ''));
+            const values = portfolioData.map(s => s.current);
+            const colors = [
+                '#2563eb', '#7c3aed', '#db2777', '#dc2626', '#ea580c',
+                '#d97706', '#ca8a04', '#65a30d', '#16a34a', '#059669',
+                '#0891b2', '#0284c7', '#4f46e5', '#7c3aed', '#a21caf'
+            ];
+
+            const ctx = document.getElementById('allocationChart').getContext('2d');
+
+            if (chartInstance) {
+                chartInstance.destroy();
+            }
+
+            chartInstance = new Chart(ctx, {
+                type: 'doughnut',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        data: values,
+                        backgroundColor: colors,
+                        borderWidth: 2,
+                        borderColor: '#111827'
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            position: 'bottom',
+                            labels: {
+                                color: '#f9fafb',
+                                padding: 12,
+                                font: { size: 11 }
+                            }
+                        },
+                        tooltip: {
+                            callbacks: {
+                                label: function (context) {
+                                    const label = context.label || '';
+                                    const value = context.parsed || 0;
+                                    const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                                    const percentage = ((value / total) * 100).toFixed(1);
+                                    return `${label}: ₹${value.toFixed(2)} (${percentage}%)`;
+                                }
+                            }
+                        }
+                    }
+                }
             });
         }
 
-        async function analyzeStock(idx) {
-            const stock = portfolioData[idx];
-            const detailRow = document.getElementById(`detail-${idx}`);
-            const btn = document.getElementById(`btn-${idx}`);
+        // --- PROFESSIONAL TRADING CHART (Interactive, timeframe support) ---
+        function renderPriceChart(history, analysisData) {
+            // history: array of {date, open, high, low, close, volume}
+            window._fullPriceHistory = history.map(h => ({
+                date: h.date,
+                open: parseFloat(h.open),
+                high: parseFloat(h.high),
+                low: parseFloat(h.low),
+                close: parseFloat(h.close),
+                volume: parseInt(h.volume) || 0
+            }));
+            window._currentAnalysisData = analysisData;
 
-            if(stock.analyzed && detailRow.innerHTML !== "") {
-                detailRow.classList.toggle('open');
-                btn.innerHTML = detailRow.classList.contains('open') ? "Close" : "View";
+            // Create gradient based on price trend
+            const ctx = document.getElementById('priceChart');
+            if (!ctx) return;
+
+            const chartCtx = ctx.getContext('2d');
+            if (priceChartInstance) priceChartInstance.destroy();
+
+            // Initial render with 1 month data
+            const initialData = window._fullPriceHistory.slice(-30);
+            const isPositive = initialData.length > 1 && initialData[initialData.length - 1].close >= initialData[0].close;
+
+            // Create dynamic gradient
+            const gradient = chartCtx.createLinearGradient(0, 0, 0, 400);
+            if (isPositive) {
+                gradient.addColorStop(0, 'rgba(16, 185, 129, 0.25)');
+                gradient.addColorStop(0.5, 'rgba(16, 185, 129, 0.08)');
+                gradient.addColorStop(1, 'rgba(16, 185, 129, 0)');
+            } else {
+                gradient.addColorStop(0, 'rgba(239, 68, 68, 0.25)');
+                gradient.addColorStop(0.5, 'rgba(239, 68, 68, 0.08)');
+                gradient.addColorStop(1, 'rgba(239, 68, 68, 0)');
+            }
+
+            const lineColor = isPositive ? '#10b981' : '#ef4444';
+
+            priceChartInstance = new Chart(chartCtx, {
+                type: 'line',
+                data: {
+                    labels: initialData.map(p => p.date),
+                    datasets: [{
+                        label: 'Price',
+                        data: initialData.map(p => p.close),
+                        borderColor: lineColor,
+                        backgroundColor: gradient,
+                        fill: true,
+                        pointRadius: 0,
+                        pointHoverRadius: 8,
+                        pointHoverBackgroundColor: lineColor,
+                        pointHoverBorderColor: '#ffffff',
+                        pointHoverBorderWidth: 3,
+                        tension: 0.35,
+                        borderWidth: 2.5
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: {
+                        mode: 'index',
+                        intersect: false
+                    },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: {
+                            enabled: true,
+                            backgroundColor: 'rgba(17, 24, 39, 0.95)',
+                            titleColor: '#f9fafb',
+                            bodyColor: '#9ca3af',
+                            borderColor: 'rgba(55, 65, 81, 0.8)',
+                            borderWidth: 1,
+                            cornerRadius: 12,
+                            padding: 14,
+                            displayColors: false,
+                            titleFont: { size: 13, weight: 'bold' },
+                            bodyFont: { size: 12 },
+                            callbacks: {
+                                title: function (context) {
+                                    const idx = context[0].dataIndex;
+                                    const dataPoint = getDataPointAtIndex(idx);
+                                    return dataPoint ? dataPoint.date : '';
+                                },
+                                label: function (context) {
+                                    const idx = context.dataIndex;
+                                    const dataPoint = getDataPointAtIndex(idx);
+                                    if (!dataPoint) return '';
+                                    return [
+                                        `Open: ₹${dataPoint.open.toFixed(2)}`,
+                                        `High: ₹${dataPoint.high.toFixed(2)}`,
+                                        `Low: ₹${dataPoint.low.toFixed(2)}`,
+                                        `Close: ₹${dataPoint.close.toFixed(2)}`,
+                                        `Volume: ${formatVolume(dataPoint.volume)}`
+                                    ];
+                                },
+                                afterBody: function (context) {
+                                    const idx = context[0].dataIndex;
+                                    updateOverlayStats(idx);
+                                    return '';
+                                }
+                            }
+                        }
+                    },
+                    scales: {
+                        x: {
+                            display: true,
+                            grid: {
+                                display: false,
+                                drawBorder: false
+                            },
+                            ticks: {
+                                maxRotation: 0,
+                                autoSkip: true,
+                                maxTicksLimit: 8,
+                                color: '#6b7280',
+                                font: { size: 10, weight: '500' }
+                            }
+                        },
+                        y: {
+                            display: true,
+                            position: 'right',
+                            grid: {
+                                color: 'rgba(55, 65, 81, 0.3)',
+                                drawBorder: false
+                            },
+                            ticks: {
+                                callback: function (v) { return '₹' + v.toLocaleString('en-IN'); },
+                                color: '#6b7280',
+                                font: { size: 10, weight: '500' },
+                                maxTicksLimit: 6
+                            }
+                        }
+                    },
+                    animation: {
+                        duration: 800,
+                        easing: 'easeOutQuart'
+                    }
+                }
+            });
+
+            // Set initial overlay stats
+            if (initialData.length > 0) {
+                const lastPoint = initialData[initialData.length - 1];
+                updateOverlayStatsWithData(lastPoint);
+            }
+
+            // Initialize filtered data for tooltip callbacks
+            window._currentFilteredData = initialData;
+
+            // Apply default timeframe styling
+            document.querySelectorAll('.time-btn').forEach(b => b.classList.remove('active'));
+            const defaultBtn = document.querySelector('.time-btn[data-range="1m"]');
+            if (defaultBtn) defaultBtn.classList.add('active');
+        }
+
+        function getDataPointAtIndex(idx) {
+            if (!window._currentFilteredData || idx >= window._currentFilteredData.length) return null;
+            return window._currentFilteredData[idx];
+        }
+
+        function updateOverlayStats(idx) {
+            const dataPoint = getDataPointAtIndex(idx);
+            if (dataPoint) {
+                updateOverlayStatsWithData(dataPoint);
+            }
+        }
+
+        function updateOverlayStatsWithData(dataPoint) {
+            const openEl = document.getElementById('statOpen');
+            const highEl = document.getElementById('statHigh');
+            const lowEl = document.getElementById('statLow');
+            const volEl = document.getElementById('statVolume');
+
+            if (openEl) openEl.textContent = '₹' + dataPoint.open.toFixed(2);
+            if (highEl) highEl.textContent = '₹' + dataPoint.high.toFixed(2);
+            if (lowEl) lowEl.textContent = '₹' + dataPoint.low.toFixed(2);
+            if (volEl) volEl.textContent = formatVolume(dataPoint.volume);
+        }
+
+        function formatVolume(vol) {
+            if (vol >= 10000000) return (vol / 10000000).toFixed(2) + 'Cr';
+            if (vol >= 100000) return (vol / 100000).toFixed(2) + 'L';
+            if (vol >= 1000) return (vol / 1000).toFixed(2) + 'K';
+            return vol.toString();
+        }
+
+        function setChartRange(range) {
+            if (!window._fullPriceHistory || window._fullPriceHistory.length === 0) return;
+
+            const mapDays = {
+                '1d': 1,
+                '5d': 5,
+                '1m': 30,
+                '3m': 90,
+                '6m': 180,
+                '1y': 365,
+                '5y': 1825,
+                'all': window._fullPriceHistory.length
+            };
+            const days = mapDays[range] || 30;
+            const filtered = window._fullPriceHistory.slice(-days);
+            window._currentFilteredData = filtered;
+
+            // Update active button styles
+            document.querySelectorAll('.time-btn').forEach(b => b.classList.remove('active'));
+            const btn = document.querySelector('.time-btn[data-range="' + range + '"]');
+            if (btn) btn.classList.add('active');
+
+            if (!priceChartInstance) return;
+
+            // Determine if positive or negative trend
+            const isPositive = filtered.length > 1 && filtered[filtered.length - 1].close >= filtered[0].close;
+            const lineColor = isPositive ? '#10b981' : '#ef4444';
+
+            // Update gradient
+            const ctx = document.getElementById('priceChart').getContext('2d');
+            const gradient = ctx.createLinearGradient(0, 0, 0, 400);
+            if (isPositive) {
+                gradient.addColorStop(0, 'rgba(16, 185, 129, 0.25)');
+                gradient.addColorStop(0.5, 'rgba(16, 185, 129, 0.08)');
+                gradient.addColorStop(1, 'rgba(16, 185, 129, 0)');
+            } else {
+                gradient.addColorStop(0, 'rgba(239, 68, 68, 0.25)');
+                gradient.addColorStop(0.5, 'rgba(239, 68, 68, 0.08)');
+                gradient.addColorStop(1, 'rgba(239, 68, 68, 0)');
+            }
+
+            // Calculate period return
+            const periodReturn = filtered.length > 1
+                ? ((filtered[filtered.length - 1].close - filtered[0].close) / filtered[0].close * 100)
+                : 0;
+
+            // Update price display with period data
+            const priceChangeEl = document.getElementById('chartPriceChange');
+            if (priceChangeEl && window._currentAnalysisData) {
+                const priceChange = filtered[filtered.length - 1].close - filtered[0].close;
+                priceChangeEl.className = `chart-price-change ${isPositive ? 'text-green-500' : 'text-red-500'}`;
+                priceChangeEl.innerHTML = `
+                    <i class="fa-solid ${isPositive ? 'fa-arrow-up' : 'fa-arrow-down'}"></i>
+                    ${isPositive ? '+' : ''}${priceChange.toFixed(2)} (${isPositive ? '+' : ''}${periodReturn.toFixed(2)}%)
+                `;
+            }
+
+            // Update chart data with new styling
+            priceChartInstance.data.labels = filtered.map(p => p.date);
+            priceChartInstance.data.datasets[0].data = filtered.map(p => p.close);
+            priceChartInstance.data.datasets[0].borderColor = lineColor;
+            priceChartInstance.data.datasets[0].backgroundColor = gradient;
+            priceChartInstance.data.datasets[0].pointHoverBackgroundColor = lineColor;
+            priceChartInstance.update('active');
+
+            // Update overlay stats with latest data point
+            if (filtered.length > 0) {
+                updateOverlayStatsWithData(filtered[filtered.length - 1]);
+            }
+        }
+
+        // --- TOGGLE DARK MODE ---
+        function toggleDarkMode() {
+            const body = document.body;
+            body.classList.toggle('light-mode');
+
+            // Save preference
+            const isDarkMode = !body.classList.contains('light-mode');
+            localStorage.setItem('darkMode', isDarkMode);
+
+            // Update icon
+            const icon = event.target.closest('button').querySelector('i');
+            if (body.classList.contains('light-mode')) {
+                icon.classList.remove('fa-moon');
+                icon.classList.add('fa-sun');
+            } else {
+                icon.classList.remove('fa-sun');
+                icon.classList.add('fa-moon');
+            }
+        }
+
+        // --- CLEAR PORTFOLIO DATA ---
+        function clearPortfolio() {
+            if (portfolioData.length === 0) {
+                showToast('No data to clear', 'error');
                 return;
             }
 
-            btn.innerHTML = `<i class="fa-solid fa-circle-notch fa-spin"></i>`;
-            try {
-                const res = await fetch('/analyze', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ticker: stock.symbol, buy_price: stock.avg}) });
-                const data = await res.json();
+            if (confirm('Are you sure you want to clear all portfolio data? This cannot be undone.')) {
+                portfolioData = [];
                 
-                if(!data.error) {
-                    const priceVal = parseFloat(data.current_price.replace(/[₹,]/g, ''));
-                    stock.current = priceVal * stock.qty; stock.dayChange = (data.day_change || 0) * stock.qty; stock.analyzed = true;
+                // Clear from localStorage
+                localStorage.removeItem(PORTFOLIO_STORAGE_KEY);
+                
+                document.getElementById('table-body').innerHTML = '';
+                document.getElementById('total-invested').textContent = '₹0';
+                document.getElementById('current-value').textContent = '₹0';
+                document.getElementById('total-profit').textContent = '₹0';
+                document.getElementById('total-profit').className = 'text-2xl md:text-3xl font-black';
+                document.getElementById('pnl-percent').textContent = '0%';
+                document.getElementById('day-profit').textContent = '₹0';
+                document.getElementById('day-profit').className = 'text-2xl md:text-3xl font-black';
+                document.getElementById('status-text').textContent = 'Upload portfolio to begin AI analysis';
 
-                    document.getElementById(`ltp-${idx}`).innerText = data.current_price;
-                    document.getElementById(`val-${idx}`).innerText = "₹" + stock.current.toLocaleString('en-IN', {maximumFractionDigits:0});
-                    const pnlVal = stock.current - stock.invested; const color = pnlVal >= 0 ? "text-emerald-600" : "text-rose-600";
-                    document.getElementById(`pnl-${idx}`).innerHTML = `<div class="font-bold ${color}">₹${pnlVal.toLocaleString('en-IN', {maximumFractionDigits:0})}</div>`;
-                    
-                    btn.innerHTML = "View";
-                    
-                    fillPanelLogic(document.getElementById(`panel-${idx}`), data, `tab-${idx}`);
-                    updateStats(); updateChart();
+                if (chartInstance) {
+                    chartInstance.destroy();
+                    chartInstance = null;
                 }
-            } catch(e) { btn.innerHTML = "Err"; }
-        }
 
-        // --- SHARED UI LOGIC FOR TABLE & MODAL ---
-        function fillPanelLogic(container, data, uid) {
-            const o = data.overview; const q = data.quarterly; const s = data.shareholding; const p = data.predictions;
-            container.innerHTML = `
-                <div class="p-8">
-                    <div class="flex flex-col md:flex-row justify-between items-start mb-8 gap-6">
-                        <div class="flex-1 ${data.verdict_class} p-5 rounded-2xl flex items-center gap-5 shadow-sm w-full">
-                            <div class="text-5xl"><i class="fa-solid fa-robot"></i></div>
-                            <div>
-                                <div class="text-xs font-bold uppercase opacity-60 tracking-wider">AI Verdict</div>
-                                <div class="text-3xl font-black tracking-tight">${data.verdict}</div>
-                                <div class="text-sm font-bold opacity-80 mt-1">Confidence Score: ${data.confidence}%</div>
-                            </div>
-                        </div>
-                        <div class="flex gap-3 w-full md:w-auto flex-wrap">
-                            <div class="bg-blue-50 border border-blue-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
-                                <div class="text-[10px] font-bold text-blue-600 uppercase">7-Day Target</div>
-                                <div class="font-bold text-sm text-slate-800 my-1">${p.Target_7D || 'N/A'}</div>
-                                <div class="text-[10px] text-slate-500 font-bold">${p.Return_7D || 'N/A'}</div>
-                                ${p.Model_Accuracy_7D ? `<div class="text-[9px] text-blue-400 mt-1">Accuracy: ${p.Model_Accuracy_7D}</div>` : ''}
-                                ${p.Target_7D_Upper && p.Target_7D_Lower ? `<div class="text-[8px] text-slate-400 mt-1">Range: ${p.Target_7D_Lower} - ${p.Target_7D_Upper}</div>` : ''}
-                                ${p.Confidence_7D ? `<div class="text-[8px] mt-1 ${p.Confidence_7D === 'HIGH' ? 'text-emerald-600' : p.Confidence_7D === 'MEDIUM' ? 'text-yellow-600' : 'text-rose-600'}">${p.Confidence_7D} Confidence</div>` : ''}
-                            </div>
-                            ${p.Target_30D ? `
-                            <div class="bg-indigo-50 border border-indigo-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
-                                <div class="text-[10px] font-bold text-indigo-600 uppercase">30-Day Target</div>
-                                <div class="font-bold text-sm text-slate-800 my-1">${p.Target_30D}</div>
-                                <div class="text-[10px] text-slate-500 font-bold">${p.Return_30D}</div>
-                                ${p.Model_Accuracy_30D ? `<div class="text-[9px] text-indigo-400 mt-1">Accuracy: ${p.Model_Accuracy_30D}</div>` : ''}
-                                ${p.Target_30D_Upper && p.Target_30D_Lower ? `<div class="text-[8px] text-slate-400 mt-1">Range: ${p.Target_30D_Lower} - ${p.Target_30D_Upper}</div>` : ''}
-                                ${p.Confidence_30D ? `<div class="text-[8px] mt-1 ${p.Confidence_30D === 'HIGH' ? 'text-emerald-600' : p.Confidence_30D === 'MEDIUM' ? 'text-yellow-600' : 'text-rose-600'}">${p.Confidence_30D} Confidence</div>` : ''}
-                            </div>
-                            ` : ''}
-                            <div class="bg-white border border-slate-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
-                                <div class="text-[10px] font-bold text-slate-400 uppercase">Recommendation</div>
-                                <div class="font-bold text-sm text-slate-800 my-1">${p.Action}</div>
-                            </div>
-                            <div class="bg-white border border-slate-200 p-4 rounded-xl text-center flex-1 md:w-32 shadow-sm">
-                                <div class="text-[10px] font-bold text-slate-400 uppercase">Long Term</div>
-                                <div class="font-bold text-sm text-slate-800 my-1">${p.Long_Term}</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="flex border-b border-slate-200 mb-6 text-sm font-medium text-slate-500 overflow-x-auto">
-                        <div class="tab-btn active" onclick="switchTab('${uid}', 'ai', this)">AI Analysis</div>
-                        <div class="tab-btn" onclick="switchTab('${uid}', 'fund', this)">Fundamentals</div>
-                        ${data.fundamental_analysis ? `<div class="tab-btn" onclick="switchTab('${uid}', 'fundamental', this)">Fundamental Score</div>` : ''}
-                        ${data.technical_indicators ? `<div class="tab-btn" onclick="switchTab('${uid}', 'technical', this)">Technical</div>` : ''}
-                        <div class="tab-btn" onclick="switchTab('${uid}', 'chart', this)">Price Chart</div>
-                        <div class="tab-btn" onclick="switchTab('${uid}', 'news', this)">News & Sentiment</div>
-                    </div>
-
-                    <div id="${uid}-ai" class="tab-content active">
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-sm">
-                            <div class="bg-emerald-50/50 p-6 rounded-2xl border border-emerald-100">
-                                <div class="font-bold text-emerald-800 mb-3 flex items-center gap-2"><i class="fa-solid fa-arrow-trend-up"></i> Bullish Factors</div>
-                                <ul class="space-y-2 text-slate-700">${data.pros.map(p=>`<li class="flex gap-2"><i class="fa-solid fa-check text-emerald-500 mt-1"></i> ${p}</li>`).join('')}</ul>
-                            </div>
-                            <div class="bg-rose-50/50 p-6 rounded-2xl border border-rose-100">
-                                <div class="font-bold text-rose-800 mb-3 flex items-center gap-2"><i class="fa-solid fa-arrow-trend-down"></i> Bearish Factors</div>
-                                <ul class="space-y-2 text-slate-700">${data.cons.map(c=>`<li class="flex gap-2"><i class="fa-solid fa-xmark text-rose-500 mt-1"></i> ${c}</li>`).join('')}</ul>
-                            </div>
-                        </div>
-                    </div>
-
-                    ${data.technical_indicators ? `
-                    <div id="${uid}-technical" class="tab-content">
-                        <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
-                            <div class="fund-box">
-                                <div class="fund-lbl">RSI</div>
-                                <div class="fund-val ${parseFloat(data.technical_indicators.RSI) > 70 ? 'text-rose-600' : parseFloat(data.technical_indicators.RSI) < 30 ? 'text-emerald-600' : ''}">${data.technical_indicators.RSI}</div>
-                            </div>
-                            <div class="fund-box">
-                                <div class="fund-lbl">MACD</div>
-                                <div class="fund-val">${data.technical_indicators.MACD}</div>
-                            </div>
-                            <div class="fund-box">
-                                <div class="fund-lbl">Stochastic K</div>
-                                <div class="fund-val">${data.technical_indicators.Stochastic_K}</div>
-                            </div>
-                            <div class="fund-box">
-                                <div class="fund-lbl">ADX</div>
-                                <div class="fund-val">${data.technical_indicators.ADX}</div>
-                            </div>
-                            <div class="fund-box">
-                                <div class="fund-lbl">Volume Ratio</div>
-                                <div class="fund-val">${data.technical_indicators.Volume_Ratio}</div>
-                            </div>
-                        </div>
-                    </div>
-                    ` : ''}
-                    <div id="${uid}-fund" class="tab-content space-y-8">
-                        <div>
-                            <h4 class="text-xs font-bold text-slate-400 uppercase mb-3 tracking-wider">Key Metrics</h4>
-                            <div class="fund-grid">
-                                <div class="fund-box"><div class="fund-lbl">Market Cap</div><div class="fund-val text-blue-600">${o['Market Cap']}</div></div>
-                                <div class="fund-box"><div class="fund-lbl">P/E Ratio</div><div class="fund-val">${o['Stock P/E']}</div></div>
-                                <div class="fund-box"><div class="fund-lbl">ROE</div><div class="fund-val">${o.ROE}</div></div>
-                                <div class="fund-box"><div class="fund-lbl">ROCE</div><div class="fund-val">${o.ROCE}</div></div>
-                                <div class="fund-box"><div class="fund-lbl">Div Yield</div><div class="fund-val text-emerald-600">${o['Div Yield']}</div></div>
-                                <div class="fund-box"><div class="fund-lbl">Book Val</div><div class="fund-val">${o['Book Value']}</div></div>
-                            </div>
-                        </div>
-                        <div>
-                            <h4 class="text-xs font-bold text-slate-400 uppercase mb-3 tracking-wider">Latest Quarter</h4>
-                            <div class="fund-grid">
-                                <div class="fund-box"><div class="fund-lbl">Sales</div><div class="fund-val text-blue-600">${q.Sales}</div></div>
-                                <div class="fund-box"><div class="fund-lbl">Op. Profit</div><div class="fund-val">${q['Op. Profit']}</div></div>
-                                <div class="fund-box"><div class="fund-lbl">Net Profit</div><div class="fund-val text-emerald-600">${q['Net Profit']}</div></div>
-                                <div class="fund-box"><div class="fund-lbl">EPS</div><div class="fund-val">${q.EPS}</div></div>
-                            </div>
-                        </div>
-                        <div>
-                            <h4 class="text-xs font-bold text-slate-400 uppercase mb-3 tracking-wider">Shareholding</h4>
-                            <div class="fund-grid">
-                                <div class="fund-box"><div class="fund-lbl">Promoters</div><div class="fund-val">${s.Promoters}</div></div>
-                                <div class="fund-box"><div class="fund-lbl">FIIs / DIIs</div><div class="fund-val">${s['FIIs/DIIs']}</div></div>
-                                <div class="fund-box"><div class="fund-lbl">Public</div><div class="fund-val">${s.Public}</div></div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div id="${uid}-chart" class="tab-content">
-                        <img src="data:image/png;base64,${data.chart_image}" class="w-full rounded-xl border border-slate-200 shadow-sm">
-                    </div>
-
-                    ${data.fundamental_analysis ? `
-                    <div id="${uid}-fundamental" class="tab-content">
-                        <div class="mb-6">
-                            <div class="bg-gradient-to-r from-blue-50 to-indigo-50 p-6 rounded-2xl border border-blue-200">
-                                <div class="text-xs font-bold text-blue-600 uppercase mb-2">Fundamental Score</div>
-                                <div class="text-4xl font-black text-blue-700">${data.fundamental_analysis.score}/100</div>
-                                <div class="text-sm text-slate-600 mt-2">Based on P/E, P/B, ROE, ROA, Growth, Debt & Liquidity</div>
-                            </div>
-                        </div>
-                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                            <div class="bg-emerald-50/50 p-6 rounded-2xl border border-emerald-100">
-                                <div class="font-bold text-emerald-800 mb-3 flex items-center gap-2"><i class="fa-solid fa-check-circle"></i> Fundamental Strengths</div>
-                                <ul class="space-y-2 text-slate-700">${data.fundamental_analysis.pros.length > 0 ? data.fundamental_analysis.pros.map(p=>`<li class="flex gap-2"><i class="fa-solid fa-check text-emerald-500 mt-1"></i> ${p}</li>`).join('') : '<li class="text-slate-400">No significant strengths identified</li>'}</ul>
-                            </div>
-                            <div class="bg-rose-50/50 p-6 rounded-2xl border border-rose-100">
-                                <div class="font-bold text-rose-800 mb-3 flex items-center gap-2"><i class="fa-solid fa-exclamation-circle"></i> Fundamental Weaknesses</div>
-                                <ul class="space-y-2 text-slate-700">${data.fundamental_analysis.cons.length > 0 ? data.fundamental_analysis.cons.map(c=>`<li class="flex gap-2"><i class="fa-solid fa-xmark text-rose-500 mt-1"></i> ${c}</li>`).join('') : '<li class="text-slate-400">No significant weaknesses identified</li>'}</ul>
-                            </div>
-                        </div>
-                    </div>
-                    ` : ''}
-                    <div id="${uid}-news" class="tab-content">
-                        ${data.sentiment_analysis ? `
-                        <div class="mb-6 grid grid-cols-1 md:grid-cols-3 gap-4">
-                            <div class="bg-blue-50 border border-blue-200 p-4 rounded-xl">
-                                <div class="text-xs font-bold text-blue-600 uppercase">Avg Sentiment</div>
-                                <div class="text-2xl font-bold ${data.sentiment_analysis.average_sentiment > 0.1 ? 'text-emerald-600' : data.sentiment_analysis.average_sentiment < -0.1 ? 'text-rose-600' : 'text-slate-600'}">${(data.sentiment_analysis.average_sentiment * 100).toFixed(1)}%</div>
-                            </div>
-                            <div class="bg-indigo-50 border border-indigo-200 p-4 rounded-xl">
-                                <div class="text-xs font-bold text-indigo-600 uppercase">Sentiment Trend</div>
-                                <div class="text-2xl font-bold ${data.sentiment_analysis.sentiment_trend > 0 ? 'text-emerald-600' : 'text-rose-600'}">${data.sentiment_analysis.sentiment_trend > 0 ? '↑ Improving' : data.sentiment_analysis.sentiment_trend < 0 ? '↓ Declining' : '→ Stable'}</div>
-                            </div>
-                            <div class="bg-purple-50 border border-purple-200 p-4 rounded-xl">
-                                <div class="text-xs font-bold text-purple-600 uppercase">News Count</div>
-                                <div class="text-2xl font-bold text-purple-600">${data.sentiment_analysis.news_count}</div>
-                            </div>
-                        </div>
-                        ` : ''}
-                        <div class="grid grid-cols-1 gap-3">
-                            ${data.news && data.news.length > 0 ? data.news.map(n => `
-                                <a href="${n.link}" target="_blank" class="p-4 bg-slate-50 border border-slate-200 rounded-xl hover:bg-white hover:shadow-md transition flex gap-4 items-center group">
-                                    <div class="text-2xl">${n.label || '⚪'}</div>
-                                    <div class="flex-1">
-                                        <div class="font-medium text-slate-700 group-hover:text-blue-600 transition">${n.title}</div>
-                                        ${n.sentiment ? `<div class="text-xs text-slate-400 mt-1">Sentiment: ${n.sentiment} ${n.days_ago ? `• ${n.days_ago} ago` : ''}</div>` : ''}
-                                    </div>
-                                </a>
-                            `).join('') : '<div class="text-center text-slate-400 py-8">No recent news available</div>'}
-                        </div>
-                    </div>
-                </div>
-            `;
-        }
-
-        function switchTab(uid, name, btn) {
-            const container = btn.closest('.p-8');
-            container.querySelectorAll('.tab-content').forEach(t => t.classList.remove('active'));
-            container.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-            document.getElementById(`${uid}-${name}`).classList.add('active');
-            btn.classList.add('active');
-        }
-
-        function updateStats() {
-            const totalInv = portfolioData.reduce((a, b) => a + (b.invested || 0), 0);
-            const totalCur = portfolioData.reduce((a, b) => a + (b.current || 0), 0);
-            const totalDay = portfolioData.reduce((a, b) => a + (b.dayChange || 0), 0);
-            const totalPnL = totalCur - totalInv;
-
-            if(totalCur > 0) {
-                 document.getElementById('current-value').innerText = "₹" + totalCur.toLocaleString('en-IN', {maximumFractionDigits:0});
-                 const pnlEl = document.getElementById('total-profit'); pnlEl.innerText = "₹" + totalPnL.toLocaleString('en-IN', {maximumFractionDigits:0}); pnlEl.className = `text-2xl font-black mt-1 ${totalPnL>=0 ? 'text-emerald-600' : 'text-rose-600'}`;
-                 const dayEl = document.getElementById('day-profit'); dayEl.innerText = "₹" + totalDay.toLocaleString('en-IN', {maximumFractionDigits:0}); dayEl.className = `text-2xl font-black mt-1 ${totalDay>=0 ? 'text-emerald-600' : 'text-rose-600'}`;
+                showToast('Portfolio data cleared', 'success');
             }
-            document.getElementById('total-invested').innerText = "₹" + totalInv.toLocaleString('en-IN', {maximumFractionDigits:0});
         }
 
-        function updateChart() {
-            const ctx = document.getElementById('allocationChart').getContext('2d');
-            const analyzed = portfolioData.filter(s => s.analyzed); if(analyzed.length === 0) return;
-            const labels = analyzed.map(s => s.symbol.replace('.NS', '')); const data = analyzed.map(s => s.current);
-            if (chartInstance) chartInstance.destroy();
-            chartInstance = new Chart(ctx, { type: 'doughnut', data: { labels: labels, datasets: [{ data: data, backgroundColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899', '#6366f1'], borderWidth: 0 }] }, options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, cutout: '75%' } });
-        }
-
-        async function analyzeAll() {
-            const total = portfolioData.filter(s => !s.analyzed).length;
-            let completed = 0;
-            for(let i=0; i<portfolioData.length; i++) {
-                if(!portfolioData[i].analyzed) { 
-                    await analyzeStock(i); 
-                    completed++;
-                    document.getElementById('status-text').innerText = `⚡ Analyzing... ${completed}/${total} complete`;
-                    await new Promise(r => setTimeout(r, 800)); 
-                }
+        // --- LOAD DARK MODE PREFERENCE ---
+        function loadDarkModePreference() {
+            const isDarkMode = localStorage.getItem('darkMode');
+            if (isDarkMode === 'false') {
+                document.body.classList.add('light-mode');
+                // Update icon
+                const darkModeButtons = document.querySelectorAll('button[onclick="toggleDarkMode()"]');
+                darkModeButtons.forEach(btn => {
+                    const icon = btn.querySelector('i');
+                    if (icon) {
+                        icon.classList.remove('fa-moon');
+                        icon.classList.add('fa-sun');
+                    }
+                });
             }
-            document.getElementById('status-text').innerText = "✅ Analysis Complete";
-            showToast(`Analysis complete for ${total} stocks`, 'success');
         }
+
+        // --- RESTORE PORTFOLIO UI FROM SAVED DATA ---
+        function restorePortfolioUI() {
+            if (portfolioData.length === 0) return;
+            
+            // Rebuild the dashboard with saved data
+            updateDashboardProgressive();
+            showToast(`Restored ${portfolioData.length} stocks from previous session`, 'success');
+        }
+
+        // Initialize on page load
+        window.addEventListener('DOMContentLoaded', function () {
+            loadDarkModePreference();
+            
+            // Restore portfolio data if available
+            if (portfolioData.length > 0) {
+                restorePortfolioUI();
+            }
+        });
     </script>
 </body>
+
 </html>
