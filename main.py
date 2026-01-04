@@ -565,38 +565,120 @@ def run_analysis_logic(ticker: str, buy_price: float):
         elif score <= 35: verdict, v_cls = "EXIT NOW ❌", "sell"
         else: verdict, v_cls = "HOLD ✋", "wait"
 
-        # --- F. CHART GENERATION ---
+        # --- F. PROFESSIONAL TRADINGVIEW-STYLE CHART ---
         img = io.BytesIO()
         try:
-            plt.style.use('seaborn-v0_8-white') 
-            fig, ax1 = plt.subplots(figsize=(10, 4.5), dpi=100)
-            plot_df = df.iloc[-180:]
+            # Use dark theme like TradingView
+            plt.style.use('dark_background')
+            
+            # Create figure with 2 subplots: Price (larger) + Volume (smaller)
+            fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(12, 7), dpi=120, 
+                                           gridspec_kw={'height_ratios': [4, 1]}, sharex=True)
+            fig.patch.set_facecolor('#131722')  # TradingView dark background
+            ax1.set_facecolor('#131722')
+            ax2.set_facecolor('#131722')
+            
+            plot_df = df.iloc[-120:]  # Last 120 days for cleaner view
             dates = plot_df.index
             
-            ax1.plot(dates, plot_df['Close'], color='#1e293b', linewidth=2, label='Price')
-            ax1.plot(dates, plot_df['SMA_50'], color='#f59e0b', linestyle='--', linewidth=1.5, label='50 SMA')
-            ax1.fill_between(dates, plot_df['BB_Up'], plot_df['BB_Low'], color='#e0f2fe', alpha=0.5, label='Bollinger')
+            # --- CANDLESTICK CHART ---
+            # Calculate candlestick colors
+            colors = ['#26a69a' if c >= o else '#ef5350' for o, c in zip(plot_df['Open'], plot_df['Close'])]
             
-            # Current Price Dot
-            ax1.scatter(dates[-1], curr_price, color='#2563eb', s=80, zorder=5, edgecolor='white', linewidth=2)
+            # Draw candlestick wicks (high-low lines)
+            for i, (date, row) in enumerate(plot_df.iterrows()):
+                color = '#26a69a' if row['Close'] >= row['Open'] else '#ef5350'
+                ax1.plot([date, date], [row['Low'], row['High']], color=color, linewidth=0.8)
             
-            # 7-Day & 30-Day Forecast Lines
+            # Draw candlestick bodies
+            width = pd.Timedelta(days=0.6)
+            for i, (date, row) in enumerate(plot_df.iterrows()):
+                color = '#26a69a' if row['Close'] >= row['Open'] else '#ef5350'
+                bottom = min(row['Open'], row['Close'])
+                height = abs(row['Close'] - row['Open'])
+                ax1.bar(date, height, bottom=bottom, width=width, color=color, edgecolor=color, linewidth=0.5)
+            
+            # Moving Averages (smooth lines, no dots)
+            ax1.plot(dates, plot_df['SMA_50'], color='#f59e0b', linewidth=1.5, label='MA 50', alpha=0.9)
+            ax1.plot(dates, plot_df['SMA_200'], color='#8b5cf6', linewidth=1.5, label='MA 200', alpha=0.9)
+            
+            # Bollinger Bands (subtle fill)
+            ax1.fill_between(dates, plot_df['BB_Up'], plot_df['BB_Low'], color='#3b82f6', alpha=0.1)
+            ax1.plot(dates, plot_df['BB_Up'], color='#3b82f6', linewidth=0.8, linestyle='--', alpha=0.5)
+            ax1.plot(dates, plot_df['BB_Low'], color='#3b82f6', linewidth=0.8, linestyle='--', alpha=0.5)
+            
+            # Forecast lines (clean, no dots/markers)
             last_date = dates[-1]
             future_date_7d = last_date + pd.Timedelta(days=7)
             future_date_30d = last_date + pd.Timedelta(days=30)
-            color_target_7d = '#10b981' if upside_pct_7d > 0 else '#ef4444'
-            color_target_30d = '#10b981' if upside_pct_30d > 0 else '#ef4444'
-            ax1.plot([last_date, future_date_7d], [curr_price, pred_price_7d], color=color_target_7d, linestyle=':', linewidth=2, marker='x', label='7D Forecast')
-            ax1.plot([last_date, future_date_30d], [curr_price, pred_price_30d], color=color_target_30d, linestyle='--', linewidth=1.5, marker='o', label='30D Forecast', alpha=0.7)
-            ax1.legend(loc='upper left')
+            color_7d = '#26a69a' if upside_pct_7d > 0 else '#ef5350'
+            color_30d = '#26a69a' if upside_pct_30d > 0 else '#ef5350'
+            ax1.plot([last_date, future_date_7d], [curr_price, pred_price_7d], color=color_7d, 
+                    linewidth=2, linestyle='--', label=f'7D Target: ₹{pred_price_7d:.2f}')
+            ax1.plot([last_date, future_date_30d], [curr_price, pred_price_30d], color=color_30d, 
+                    linewidth=1.5, linestyle=':', alpha=0.7, label=f'30D Target: ₹{pred_price_30d:.2f}')
             
-            ax1.set_title(f"{ticker} ({used_model}) - 7 Day Forecast", fontweight='bold', loc='left', fontsize=14)
-            ax1.grid(True, which='major', color='#f1f5f9')
-            ax1.spines['top'].set_visible(False); ax1.spines['right'].set_visible(False)
+            # Current price line (horizontal dashed)
+            ax1.axhline(y=curr_price, color='#ffffff', linewidth=0.8, linestyle='--', alpha=0.5)
             
-            fig.autofmt_xdate(); plt.tight_layout()
-            plt.savefig(img, format='png', bbox_inches='tight')
-            img.seek(0); chart_b64 = base64.b64encode(img.getvalue()).decode(); plt.close(fig)
+            # Price label on right side
+            ax1.annotate(f'₹{curr_price:.2f}', xy=(dates[-1], curr_price), 
+                        xytext=(5, 0), textcoords='offset points',
+                        fontsize=10, fontweight='bold', color='#ffffff',
+                        bbox=dict(boxstyle='round,pad=0.3', facecolor='#2563eb', edgecolor='none'))
+            
+            # OHLC info box (top left)
+            ohlc_text = f"O: ₹{plot_df['Open'].iloc[-1]:.2f}  H: ₹{plot_df['High'].iloc[-1]:.2f}  L: ₹{plot_df['Low'].iloc[-1]:.2f}  C: ₹{plot_df['Close'].iloc[-1]:.2f}"
+            ax1.text(0.01, 0.97, ohlc_text, transform=ax1.transAxes, fontsize=9, 
+                    color='#94a3b8', verticalalignment='top', fontfamily='monospace')
+            
+            # Legend (compact)
+            ax1.legend(loc='upper right', fontsize=8, framealpha=0.3, facecolor='#1e293b')
+            
+            # Title
+            ax1.set_title(f'{ticker}  •  {used_model}', fontweight='bold', loc='left', 
+                         fontsize=14, color='#ffffff', pad=10)
+            
+            # Grid
+            ax1.grid(True, which='major', color='#2d3748', linewidth=0.5, alpha=0.5)
+            ax1.tick_params(colors='#94a3b8', labelsize=8)
+            ax1.spines['top'].set_visible(False)
+            ax1.spines['right'].set_visible(False)
+            ax1.spines['bottom'].set_color('#2d3748')
+            ax1.spines['left'].set_color('#2d3748')
+            
+            # --- VOLUME CHART ---
+            # Volume bars colored by price movement
+            vol_colors = ['#26a69a' if c >= o else '#ef5350' for o, c in zip(plot_df['Open'], plot_df['Close'])]
+            ax2.bar(dates, plot_df['Volume'], width=width, color=vol_colors, alpha=0.7)
+            
+            # Volume moving average
+            vol_ma = plot_df['Volume'].rolling(20).mean()
+            ax2.plot(dates, vol_ma, color='#f59e0b', linewidth=1, label='Vol MA 20')
+            
+            # Volume label
+            vol_val = plot_df['Volume'].iloc[-1]
+            vol_text = f"Vol: {vol_val/1e6:.2f}M" if vol_val > 1e6 else f"Vol: {vol_val/1e3:.0f}K"
+            ax2.text(0.01, 0.85, vol_text, transform=ax2.transAxes, fontsize=9, 
+                    color='#94a3b8', verticalalignment='top')
+            
+            ax2.set_ylabel('Volume', fontsize=9, color='#94a3b8')
+            ax2.grid(True, which='major', color='#2d3748', linewidth=0.5, alpha=0.5)
+            ax2.tick_params(colors='#94a3b8', labelsize=8)
+            ax2.spines['top'].set_visible(False)
+            ax2.spines['right'].set_visible(False)
+            ax2.spines['bottom'].set_color('#2d3748')
+            ax2.spines['left'].set_color('#2d3748')
+            
+            # Format x-axis dates
+            fig.autofmt_xdate()
+            plt.tight_layout()
+            plt.subplots_adjust(hspace=0.05)
+            
+            plt.savefig(img, format='png', bbox_inches='tight', facecolor='#131722', edgecolor='none')
+            img.seek(0)
+            chart_b64 = base64.b64encode(img.getvalue()).decode()
+            plt.close(fig)
         except Exception as e:
             logger.error(f"Chart error: {e}")
             chart_b64 = ""
