@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analytics Hub | Zenith Pro AI</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        :root {
+            --primary: #2563eb;
+            --primary-dark: #1d4ed8;
+            --bg: #0a0e1a;
+            --surface: #111827;
+            --surface-light: #1f2937;
+            --text: #f9fafb;
+            --text-muted: #9ca3af;
+            --border: #374151;
+            --success: #10b981;
+            --danger: #ef4444;
+            --warning: #f59e0b;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background: linear-gradient(135deg, var(--bg) 0%, #0f172a 100%);
+            color: var(--text);
+            min-height: 100vh;
+        }
+
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 1.5rem;
+            transition: all 0.3s;
+        }
+
+        .card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 20px 60px rgba(37, 99, 235, 0.15);
+            border-color: var(--primary);
+        }
+
+        .btn {
+            padding: 0.75rem 1.5rem;
+            border-radius: 12px;
+            border: none;
+            cursor: pointer;
+            font-weight: 600;
+            transition: all 0.3s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.5rem;
+        }
+
+        .btn-primary {
+            background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+            color: white;
+        }
+
+        .btn-primary:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 24px rgba(37, 99, 235, 0.4);
+        }
+
+        .btn-primary:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .input {
+            width: 100%;
+            padding: 0.75rem 1rem;
+            border-radius: 10px;
+            background: var(--surface-light);
+            border: 1px solid var(--border);
+            color: var(--text);
+            font-size: 0.95rem;
+            transition: all 0.3s;
+        }
+
+        .input:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.2);
+        }
+
+        .select {
+            width: 100%;
+            padding: 0.75rem 1rem;
+            border-radius: 10px;
+            background: var(--surface-light);
+            border: 1px solid var(--border);
+            color: var(--text);
+            font-size: 0.95rem;
+        }
+
+        .result-box {
+            margin-top: 1rem;
+            padding: 1rem;
+            background: var(--surface-light);
+            border-radius: 10px;
+            min-height: 60px;
+        }
+
+        .loading {
+            display: none;
+            justify-content: center;
+            align-items: center;
+            padding: 1rem;
+        }
+
+        .loading.show {
+            display: flex;
+        }
+
+        .spinner {
+            width: 24px;
+            height: 24px;
+            border: 3px solid var(--border);
+            border-top-color: var(--primary);
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .badge {
+            display: inline-block;
+            padding: 0.25rem 0.75rem;
+            border-radius: 9999px;
+            font-size: 0.75rem;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .badge-green {
+            background: rgba(16, 185, 129, 0.2);
+            color: #10b981;
+        }
+
+        .badge-red {
+            background: rgba(239, 68, 68, 0.2);
+            color: #ef4444;
+        }
+
+        .badge-yellow {
+            background: rgba(245, 158, 11, 0.2);
+            color: #f59e0b;
+        }
+
+        .badge-blue {
+            background: rgba(37, 99, 235, 0.2);
+            color: #2563eb;
+        }
+
+        .nav {
+            background: var(--surface);
+            border-bottom: 1px solid var(--border);
+            padding: 1rem 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .nav-brand {
+            font-size: 1.5rem;
+            font-weight: 800;
+            color: var(--text);
+            text-decoration: none;
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+        }
+
+        .tabs {
+            display: flex;
+            gap: 0.5rem;
+            margin-bottom: 2rem;
+            flex-wrap: wrap;
+        }
+
+        .tab {
+            padding: 0.75rem 1.25rem;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-weight: 500;
+        }
+
+        .tab:hover,
+        .tab.active {
+            background: var(--primary);
+            border-color: var(--primary);
+            color: white;
+        }
+
+        .tab-content {
+            display: none;
+        }
+
+        .tab-content.active {
+            display: block;
+        }
+
+        .grid-2 {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 1.5rem;
+        }
+
+        .metric {
+            margin-bottom: 0.5rem;
+        }
+
+        .metric-label {
+            color: var(--text-muted);
+            font-size: 0.85rem;
+        }
+
+        .metric-value {
+            font-size: 1.25rem;
+            font-weight: 700;
+        }
+
+        .error {
+            color: var(--danger);
+            padding: 0.5rem;
+        }
+    </style>
+</head>
+
+<body>
+    <!-- Navigation -->
+    <nav class="nav">
+        <a href="/" class="nav-brand">
+            <i class="fa-solid fa-chart-line" style="color: var(--primary);"></i>
+            Analytics Hub
+        </a>
+        <a href="/" class="btn btn-primary">
+            <i class="fa-solid fa-arrow-left"></i>
+            Back to Dashboard
+        </a>
+    </nav>
+
+    <div class="max-w-7xl mx-auto p-6">
+        <!-- Tabs -->
+        <div class="tabs">
+            <div class="tab active" onclick="showTab('optimize')">📊 Portfolio Optimizer</div>
+            <div class="tab" onclick="showTab('compare')">🔍 Stock Comparison</div>
+            <div class="tab" onclick="showTab('backtest')">⏮️ Backtesting</div>
+            <div class="tab" onclick="showTab('goal')">🎯 Goal Planner</div>
+            <div class="tab" onclick="showTab('sentiment')">💭 Sentiment</div>
+            <div class="tab" onclick="showTab('regime')">📈 Market Regime</div>
+        </div>
+
+        <!-- Portfolio Optimizer -->
+        <div id="optimize" class="tab-content active">
+            <div class="card">
+                <h2 class="text-2xl font-bold mb-2">📊 Portfolio Optimizer</h2>
+                <p class="text-gray-400 mb-4">Optimize your portfolio allocation using Modern Portfolio Theory for
+                    maximum risk-adjusted returns.</p>
+
+                <!-- Trust Indicators -->
+                <div class="mb-6 p-4 rounded-lg bg-blue-900/20 border border-blue-600" style="font-size: 0.85rem;">
+                    <div class="flex items-start gap-2">
+                        <i class="fa-solid fa-shield-halved text-blue-400 mt-1"></i>
+                        <div>
+                            <div class="font-bold text-blue-400 mb-1">Powered by Nobel Prize-Winning Algorithm</div>
+                            <div class="text-gray-300">Uses Modern Portfolio Theory (Markowitz 1952) with Sequential
+                                Least Squares optimization on 1 year of historical data from Yahoo Finance.</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="grid-2">
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Stock Names (comma separated)</label>
+                        <input type="text" id="opt-tickers" class="input" placeholder="RELIANCE, TCS, HDFCBANK">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Investment Capital (₹)</label>
+                        <input type="number" id="opt-capital" class="input" placeholder="100000" value="100000">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Risk Tolerance</label>
+                        <select id="opt-risk" class="select">
+                            <option value="low">Low - Minimize volatility (Conservative)</option>
+                            <option value="medium" selected>Medium - Balanced approach</option>
+                            <option value="high">High - Maximize returns (Aggressive)</option>
+                        </select>
+                    </div>
+                    <div class="flex items-end">
+                        <button onclick="optimizePortfolio()" class="btn btn-primary w-full" id="opt-btn">
+                            <i class="fa-solid fa-wand-magic-sparkles"></i>
+                            Optimize Portfolio
+                        </button>
+                    </div>
+                </div>
+
+                <div class="loading" id="opt-loading">
+                    <div class="spinner"></div>
+                    <span class="ml-2">Analyzing stocks and optimizing allocation...</span>
+                </div>
+                <div id="opt-result" class="result-box" style="display:none;"></div>
+            </div>
+        </div>
+
+        <!-- Stock Comparison -->
+        <div id="compare" class="tab-content">
+            <div class="card">
+                <h2 class="text-2xl font-bold mb-4">🔍 Stock Comparison</h2>
+                <p class="text-gray-400 mb-6">Compare 2-4 stocks side-by-side on fundamentals, risk, and growth metrics.
+                </p>
+
+                <div class="mb-4">
+                    <label class="block text-sm font-medium mb-2">Stock Names (2-4 stocks)</label>
+                    <input type="text" id="comp-tickers" class="input" placeholder="RELIANCE, TCS, HDFCBANK">
+                </div>
+                <button onclick="compareStocks()" class="btn btn-primary" id="comp-btn">
+                    <i class="fa-solid fa-scale-balanced"></i>
+                    Compare Stocks
+                </button>
+
+                <div class="loading" id="comp-loading">
+                    <div class="spinner"></div><span class="ml-2">Comparing...</span>
+                </div>
+                <div id="comp-result" class="result-box" style="display:none;"></div>
+            </div>
+        </div>
+
+        <!-- Backtesting -->
+        <div id="backtest" class="tab-content">
+            <div class="card">
+                <h2 class="text-2xl font-bold mb-4">⏮️ Strategy Backtesting</h2>
+                <p class="text-gray-400 mb-6">Test trading strategies on historical data to see how they would have
+                    performed.</p>
+
+                <div class="grid-2">
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Stock Name</label>
+                        <input type="text" id="back-ticker" class="input" placeholder="RELIANCE">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Strategy</label>
+                        <select id="back-strategy" class="select">
+                            <option value="buy_hold">Buy & Hold - Simple long-term</option>
+                            <option value="ma_crossover">MA Crossover - 50/200 day</option>
+                            <option value="rsi">RSI Strategy - Oversold/Overbought</option>
+                        </select>
+                    </div>
+                </div>
+                <button onclick="backtestStrategy()" class="btn btn-primary mt-4" id="back-btn">
+                    <i class="fa-solid fa-play"></i>
+                    Run Backtest
+                </button>
+
+                <div class="loading" id="back-loading">
+                    <div class="spinner"></div><span class="ml-2">Running backtest...</span>
+                </div>
+                <div id="back-result" class="result-box" style="display:none;"></div>
+            </div>
+        </div>
+
+        <!-- Goal Planner -->
+        <div id="goal" class="tab-content">
+            <div class="card">
+                <h2 class="text-2xl font-bold mb-4">🎯 Investment Goal Planner</h2>
+                <p class="text-gray-400 mb-6">Get personalized asset allocation recommendations based on your goals.</p>
+
+                <div class="grid-2">
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Investment Amount (₹)</label>
+                        <input type="number" id="goal-capital" class="input" placeholder="500000" value="500000">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Investment Horizon</label>
+                        <select id="goal-horizon" class="select">
+                            <option value="short_term">Short Term (0-2 years)</option>
+                            <option value="medium_term" selected>Medium Term (2-5 years)</option>
+                            <option value="long_term">Long Term (5+ years)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Risk Tolerance</label>
+                        <select id="goal-risk" class="select">
+                            <option value="low">Low - I prefer safety</option>
+                            <option value="medium" selected>Medium - Balanced approach</option>
+                            <option value="high">High - I can handle volatility</option>
+                        </select>
+                    </div>
+                    <div class="flex items-end">
+                        <button onclick="planGoal()" class="btn btn-primary w-full" id="goal-btn">
+                            <i class="fa-solid fa-bullseye"></i>
+                            Get Recommendation
+                        </button>
+                    </div>
+                </div>
+
+                <div class="loading" id="goal-loading">
+                    <div class="spinner"></div><span class="ml-2">Planning...</span>
+                </div>
+                <div id="goal-result" class="result-box" style="display:none;"></div>
+            </div>
+        </div>
+
+        <!-- Sentiment Analysis -->
+        <div id="sentiment" class="tab-content">
+            <div class="card">
+                <h2 class="text-2xl font-bold mb-4">💭 Sentiment Analysis</h2>
+                <p class="text-gray-400 mb-6">Analyze news sentiment and predict potential price impact.</p>
+
+                <div class="mb-4">
+                    <label class="block text-sm font-medium mb-2">Stock Name</label>
+                    <input type="text" id="sent-symbol" class="input" placeholder="RELIANCE">
+                </div>
+                <button onclick="getSentiment()" class="btn btn-primary" id="sent-btn">
+                    <i class="fa-solid fa-newspaper"></i>
+                    Analyze Sentiment
+                </button>
+
+                <div class="loading" id="sent-loading">
+                    <div class="spinner"></div><span class="ml-2">Analyzing news...</span>
+                </div>
+                <div id="sent-result" class="result-box" style="display:none;"></div>
+            </div>
+        </div>
+
+        <!-- Market Regime -->
+        <div id="regime" class="tab-content">
+            <div class="card">
+                <h2 class="text-2xl font-bold mb-4">📈 Market Regime Detection</h2>
+                <p class="text-gray-400 mb-6">Detect if the market is currently in a Bull, Bear, or Sideways phase.</p>
+
+                <button onclick="getMarketRegime()" class="btn btn-primary" id="regime-btn">
+                    <i class="fa-solid fa-chart-area"></i>
+                    Detect Market Regime
+                </button>
+
+                <div class="loading" id="regime-loading">
+                    <div class="spinner"></div><span class="ml-2">Analyzing market...</span>
+                </div>
+                <div id="regime-result" class="result-box" style="display:none;"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        function showTab(tabId) {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+            document.querySelector(`[onclick="showTab('${tabId}')"]`).classList.add('active');
+            document.getElementById(tabId).classList.add('active');
+        }
+
+        function showLoading(id) { document.getElementById(id + '-loading').classList.add('show'); document.getElementById(id + '-result').style.display = 'none'; }
+        function hideLoading(id) { document.getElementById(id + '-loading').classList.remove('show'); document.getElementById(id + '-result').style.display = 'block'; }
+
+        async function optimizePortfolio() {
+            const tickersInput = document.getElementById('opt-tickers').value;
+            const tickers = tickersInput.split(',').map(t => t.trim().toUpperCase()).filter(t => t);
+            const capital = parseFloat(document.getElementById('opt-capital').value) || 100000;
+            const risk = document.getElementById('opt-risk').value;
+
+            if (tickers.length < 2) {
+                alert('Please enter at least 2 stock names for portfolio optimization');
+                return;
+            }
+
+            showLoading('opt');
+            try {
+                const res = await fetch('/api/optimize/portfolio', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ tickers, capital, risk_tolerance: risk })
+                });
+                const data = await res.json();
+                if (data.detail) throw new Error(data.detail);
+
+                // Extract data
+                const portfolio = data.max_sharpe_portfolio || data.max_sharpe || {};
+                const weights = portfolio.weights || {};
+                const annualReturn = portfolio.annual_return || portfolio.return || 0;
+                const sharpeRatio = portfolio.sharpe_ratio || 0;
+                const volatility = portfolio.annual_volatility || 0;
+                const quality = data.portfolio_quality || {};
+                const metadata = data.analysis_metadata || {};
+
+                // Build comprehensive result HTML
+                let html = '<div class="space-y-4">';
+
+                // Quality badge
+                const qualityClass = quality.quality_rating === 'Excellent' ? 'badge-green' :
+                    quality.quality_rating === 'Good' ? 'badge-blue' :
+                        quality.quality_rating === 'Fair' ? 'badge-yellow' : 'badge-red';
+                html += `<div class="flex items-center justify-between">
+                    <h3 class="font-bold text-lg">Optimal Allocation (Maximum Sharpe Ratio)</h3>
+                    <span class="badge ${qualityClass}">${quality.quality_rating || 'N/A'} Portfolio</span>
+                </div>`;
+
+                // Warning for negative returns
+                if (annualReturn < 0) {
+                    html += '<div class="p-3 rounded-lg bg-red-900/20 border border-red-600"><i class="fa-solid fa-triangle-exclamation text-red-400"></i> <span class="text-red-400 font-medium">Warning:</span> Historical returns are negative. These stocks have declined over the past year. Consider alternative investments.</div>';
+                } else if (annualReturn < 5) {
+                    html += '<div class="p-3 rounded-lg bg-yellow-900/20 border border-yellow-600"><i class="fa-solid fa-info-circle text-yellow-400"></i> <span class="text-yellow-400 font-medium">Notice:</span> Returns are below typical market averages. Review individual stock performance.</div>';
+                }
+
+                // Allocation breakdown
+                html += '<div class="border border-gray-700 rounded-lg p-4"><h4 class="font-bold mb-3 text-sm text-gray-400">ALLOCATION BREAKDOWN</h4><div class="space-y-2">';
+                for (const [ticker, weight] of Object.entries(weights)) {
+                    const amount = (weight / 100 * capital).toFixed(0);
+                    const barWidth = weight;
+                    html += `<div>
+                        <div class="flex justify-between mb-1 text-sm">
+                            <span class="font-medium">${ticker.replace('.NS', '')}</span>
+                            <span class="font-bold">${weight.toFixed(1)}% (₹${amount})</span>
+                        </div>
+                        <div class="w-full bg-gray-700 rounded-full h-2">
+                            <div class="bg-blue-500 h-2 rounded-full" style="width: ${barWidth}%"></div>
+                        </div>
+                    </div>`;
+                }
+                html += '</div></div>';
+
+                // Performance metrics
+                const returnClass = annualReturn >= 0 ? 'text-green-400' : 'text-red-400';
+                const sharpeClass = sharpeRatio > 1 ? 'text-green-400' : sharpeRatio > 0 ? 'text-yellow-400' : 'text-red-400';
+                const volClass = volatility < 20 ? 'text-green-400' : volatility < 30 ? 'text-yellow-400' : 'text-red-400';
+
+                html += '<div class="border border-gray-700 rounded-lg p-4"><h4 class="font-bold mb-3 text-sm text-gray-400">EXPECTED PERFORMANCE</h4><div class="grid grid-cols-3 gap-4">';
+                html += `<div class="metric text-center"><span class="metric-label">Annual Return</span><div class="metric-value ${returnClass}">${annualReturn.toFixed(2)}%</div></div>`;
+                html += `<div class="metric text-center"><span class="metric-label">Volatility (Risk)</span><div class="metric-value ${volClass}">${volatility.toFixed(2)}%</div></div>`;
+                html += `<div class="metric text-center"><span class="metric-label">Sharpe Ratio</span><div class="metric-value ${sharpeClass}">${sharpeRatio.toFixed(3)}</div></div>`;
+                html += '</div></div>';
+
+                // Portfolio quality metrics
+                html += '<div class="border border-gray-700 rounded-lg p-4"><h4 class="font-bold mb-3 text-sm text-gray-400">PORTFOLIO QUALITY</h4><div class="grid grid-cols-2 gap-4">';
+                html += `<div class="metric"><span class="metric-label">Diversity Score</span><div class="metric-value text-blue-400">${quality.diversity_score || 0}/100</div></div>`;
+                html += `<div class="metric"><span class="metric-label">Avg. Volatility</span><div class="metric-value">${(quality.avg_volatility || 0).toFixed(1)}%</div></div>`;
+                html += '</div></div>';
+
+                // Recommendations
+                if (data.recommendations && data.recommendations.length > 0) {
+                    html += '<div class="border border-gray-700 rounded-lg p-4"><h4 class="font-bold mb-2 text-sm text-gray-400">RECOMMENDATIONS</h4><ul class="text-sm text-gray-300 space-y-1">';
+                    for (const rec of data.recommendations) {
+                        html += `<li>${rec}</li>`;
+                    }
+                    html += '</ul></div>';
+                }
+
+                // Methodology footer
+                html += `<div class="text-xs text-gray-500 pt-3 border-t border-gray-800">
+                    <div class="flex items-center gap-2 mb-1">
+                        <i class="fa-solid fa-circle-info"></i>
+                        <span class="font-medium">Analysis based on:</span>
+                    </div>
+                    <div class="ml-5 space-y-0.5">
+                        <div>• ${metadata.data_points || 0} days of historical data (${metadata.period || '1 year'})</div>
+                        <div>• Modern Portfolio Theory (Markowitz Optimization)</div>
+                        <div>• Risk-free rate: ${metadata.risk_free_rate || '6%'} (Indian government bonds)</div>
+                        ${metadata.failed_stocks ? `<div class="text-yellow-400">• Note: ${metadata.failed_stocks.join(', ')} excluded due to insufficient data</div>` : ''}
+                    </div>
+                </div>`;
+
+                html += '</div>';
+                document.getElementById('opt-result').innerHTML = html;
+            } catch (e) {
+                document.getElementById('opt-result').innerHTML = `<div class="error"><i class="fa-solid fa-exclamation-triangle"></i> <strong>Error:</strong> ${e.message}</div>`;
+            }
+            hideLoading('opt');
+        }
+
+        async function compareStocks() {
+            const tickersInput = document.getElementById('comp-tickers').value;
+            const tickers = tickersInput.split(',').map(t => t.trim().toUpperCase()).filter(t => t);
+
+            if (tickers.length < 2 || tickers.length > 4) {
+                alert('Please enter 2-4 stock names for comparison');
+                return;
+            }
+
+            showLoading('comp');
+            try {
+                const res = await fetch('/api/compare/stocks', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ tickers })
+                });
+                const data = await res.json();
+                if (data.detail) throw new Error(data.detail);
+
+                const actualTickers = data.tickers || tickers;
+
+                let html = '<h3 class="font-bold text-lg mb-3">Stock Comparison Results</h3>';
+
+                // Winner badge
+                if (data.recommended_stock) {
+                    html += `<div class="mb-4"><span class="badge badge-green">🏆 Recommended: ${data.recommended_stock.replace('.NS', '')}</span></div>`;
+                }
+
+                // Comparison table
+                html += '<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left border-b-2 border-blue-600">';
+                html += '<th class="pb-3 font-bold">Stock</th><th class="pb-3">Price</th><th class="pb-3">P/E Ratio</th><th class="pb-3">ROE</th><th class="pb-3">P/B</th><th class="pb-3">Div Yield</th></tr></thead><tbody>';
+
+                for (const ticker of actualTickers) {
+                    const f = data.fundamentals?.[ticker] || {};
+                    const displayName = ticker.replace('.NS', '').replace('.BO', '');
+                    const isWinner = ticker === data.recommended_stock;
+                    const rowClass = isWinner ? 'bg-green-900/20 font-medium' : '';
+
+                    html += `<tr class="${rowClass} border-b border-gray-800">`;
+                    html += `<td class="py-3">${isWinner ? '🏆 ' : ''}${displayName}</td>`;
+                    html += `<td class="text-blue-400">₹${(f.price || 0).toFixed(2)}</td>`;
+                    html += `<td>${(f.pe_ratio || 0).toFixed(1)}</td>`;
+                    html += `<td class="${(f.roe || 0) > 15 ? 'text-green-400' : 'text-gray-400'}">${(f.roe || 0).toFixed(1)}%</td>`;
+                    html += `<td>${(f.pb_ratio || 0).toFixed(2)}</td>`;
+                    html += `<td>${(f.dividend_yield || 0).toFixed(2)}%</td>`;
+                    html += '</tr>';
+                }
+                html += '</tbody></table></div>';
+
+                // Risk comparison
+                if (data.risk && Object.keys(data.risk).length > 0) {
+                    html += '<div class="mt-6 border-t border-gray-700 pt-4"><h4 class="font-bold mb-3">Risk Metrics</h4>';
+                    html += '<div class="grid grid-cols-' + actualTickers.length + ' gap-2 text-xs">';
+
+                    for (const ticker of actualTickers) {
+                        const r = data.risk[ticker] || {};
+                        const displayName = ticker.replace('.NS', '').replace('.BO', '');
+                        html += `<div class="border border-gray-700 rounded p-2">
+                            <div class="font-medium mb-1">${displayName}</div>
+                            <div class="text-gray-400">Vol: ${(r.volatility || 0).toFixed(1)}%</div>
+                            <div class="text-gray-400">Sharpe: ${(r.sharpe_ratio || 0).toFixed(2)}</div>
+                        </div>`;
+                    }
+                    html += '</div></div>';
+                }
+
+                // Note
+                html += '<div class="mt-4 text-xs text-gray-500 border-t border-gray-800 pt-3">';
+                html += '<i class="fa-solid fa-info-circle"></i> Comparison based on 1 year historical data and current fundamentals';
+                if (data.failed_stocks) {
+                    html += `<div class="text-yellow-400 mt-1">⚠️ Note: ${data.failed_stocks.join(', ')} excluded due to insufficient data</div>`;
+                }
+                html += '</div>';
+
+                document.getElementById('comp-result').innerHTML = html;
+            } catch (e) {
+                document.getElementById('comp-result').innerHTML = `<div class="error"><i class="fa-solid fa-exclamation-triangle"></i> <strong>Error:</strong> ${e.message}</div>`;
+            }
+            hideLoading('comp');
+        }
+
+        async function backtestStrategy() {
+            const ticker = document.getElementById('back-ticker').value.trim().toUpperCase();
+            const strategy = document.getElementById('back-strategy').value;
+            if (!ticker) { alert('Please enter a stock name'); return; }
+            showLoading('back');
+            try {
+                const res = await fetch('/api/backtest/strategy', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ticker, strategy, params: {} })
+                });
+                const data = await res.json();
+                if (data.detail) throw new Error(data.detail);
+                const perfClass = data.performance_rating === 'Excellent' || data.performance_rating === 'Good' ? 'badge-green' : data.performance_rating === 'Poor' ? 'badge-red' : 'badge-yellow';
+                let html = `<h3 class="font-bold text-lg mb-3">Backtest Results</h3>
+                <div class="mb-4"><span class="badge ${perfClass}">${data.performance_rating || 'N/A'}</span></div>
+                <div class="grid-2">
+                    <div class="metric"><span class="metric-label">Total Return</span><div class="metric-value ${data.total_return >= 0 ? 'text-green-400' : 'text-red-400'}">${data.total_return?.toFixed(1) || 0}%</div></div>
+                    <div class="metric"><span class="metric-label">CAGR</span><div class="metric-value">${data.cagr?.toFixed(1) || 0}%</div></div>
+                    <div class="metric"><span class="metric-label">Sharpe Ratio</span><div class="metric-value">${data.sharpe_ratio?.toFixed(2) || 0}</div></div>
+                    <div class="metric"><span class="metric-label">Max Drawdown</span><div class="metric-value text-red-400">${data.max_drawdown?.toFixed(1) || 0}%</div></div>
+                    <div class="metric"><span class="metric-label">Win Rate</span><div class="metric-value">${data.win_rate?.toFixed(1) || 0}%</div></div>
+                    <div class="metric"><span class="metric-label">Total Trades</span><div class="metric-value">${data.total_trades || 0}</div></div>
+                </div>`;
+                document.getElementById('back-result').innerHTML = html;
+            } catch (e) { document.getElementById('back-result').innerHTML = `<div class="error">Error: ${e.message}</div>`; }
+            hideLoading('back');
+        }
+
+        async function planGoal() {
+            const capital = parseFloat(document.getElementById('goal-capital').value) || 500000;
+            const horizon = document.getElementById('goal-horizon').value;
+            const risk = document.getElementById('goal-risk').value;
+            showLoading('goal');
+            try {
+                const res = await fetch('/api/plan/goal', {
+                    method: 'POST', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ capital, horizon, risk_tolerance: risk })
+                });
+                const data = await res.json();
+                if (data.detail) throw new Error(data.detail);
+                let html = `<h3 class="font-bold text-lg mb-3">Recommended Allocation</h3><div class="grid-2">`;
+                for (const [asset, pct] of Object.entries(data.allocation || {})) {
+                    const amount = (pct / 100 * capital).toFixed(0);
+                    const color = asset === 'equity' ? 'text-blue-400' : asset === 'debt' ? 'text-green-400' : 'text-yellow-400';
+                    html += `<div class="metric"><span class="metric-label">${asset.charAt(0).toUpperCase() + asset.slice(1)}</span><div class="metric-value ${color}">${pct}% (₹${amount})</div></div>`;
+                }
+                html += `</div><div class="mt-4 pt-4 border-t border-gray-700 text-gray-400">${data.rationale || ''}</div>`;
+                document.getElementById('goal-result').innerHTML = html;
+            } catch (e) { document.getElementById('goal-result').innerHTML = `<div class="error">Error: ${e.message}</div>`; }
+            hideLoading('goal');
+        }
+
+        async function getSentiment() {
+            const symbol = document.getElementById('sent-symbol').value.trim().toUpperCase();
+            if (!symbol) { alert('Please enter a stock name'); return; }
+            showLoading('sent');
+            try {
+                const res = await fetch(`/api/sentiment/${symbol}`);
+                const data = await res.json();
+                if (data.detail) throw new Error(data.detail);
+
+                const agg = data.aggregate_sentiment || {};
+                const impact = data.price_impact_prediction || {};
+                const sentClass = agg.overall_label?.includes('Positive') ? 'badge-green' :
+                    agg.overall_label?.includes('Negative') ? 'badge-red' : 'badge-yellow';
+
+                let html = `<div class="space-y-4">
+                    <div class="flex items-center justify-between">
+                        <h3 class="font-bold text-lg">Sentiment Analysis</h3>
+                        <span class="badge ${sentClass}">${agg.overall_label || 'Unknown'}</span>
+                    </div>`;
+
+                // Period and count
+                html += `<div class="text-sm text-gray-400 mb-2">
+                    <i class="fa-solid fa-calendar"></i> ${data.period || 'Last 30 days'} | 
+                    <i class="fa-solid fa-newspaper"></i> ${data.news_count || 0} articles analyzed
+                </div>`;
+
+                // Metrics
+                html += `<div class="border border-gray-700 rounded-lg p-4">
+                    <h4 class="font-bold mb-3 text-sm text-gray-400">SENTIMENT METRICS</h4>
+                    <div class="grid grid-cols-2 gap-4">
+                        <div class="metric"><span class="metric-label">Sentiment Score</span><div class="metric-value">${agg.overall_score?.toFixed(2) || 0}</div></div>
+                        <div class="metric"><span class="metric-label">Trend</span><div class="metric-value">${agg.sentiment_trend || 'N/A'}</div></div>
+                        <div class="metric"><span class="metric-label">Price Impact</span><div class="metric-value">${impact.expected_impact || 'N/A'}</div></div>
+                        <div class="metric"><span class="metric-label">Confidence</span><div class="metric-value">${impact.confidence || 0}%</div></div>
+                    </div>
+                </div>`;
+
+                // Latest news headlines
+                if (data.latest_news && data.latest_news.length > 0) {
+                    html += `<div class="border border-gray-700 rounded-lg p-4">
+                        <h4 class="font-bold mb-2 text-sm text-gray-400">LATEST HEADLINES</h4>
+                        <ul class="text-sm space-y-2">`;
+                    for (const news of data.latest_news) {
+                        const newsDate = new Date(news.date).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' });
+                        html += `<li class="text-gray-300 border-b border-gray-800 pb-2">
+                            <div class="font-medium">${news.title}</div>
+                            <div class="text-xs text-gray-500 mt-1">${news.publisher} • ${newsDate}</div>
+                        </li>`;
+                    }
+                    html += `</ul></div>`;
+                }
+
+                html += '</div>';
+                document.getElementById('sent-result').innerHTML = html;
+            } catch (e) {
+                document.getElementById('sent-result').innerHTML = `<div class="error"><i class="fa-solid fa-exclamation-triangle"></i> <strong>Error:</strong> ${e.message}</div>`;
+            }
+            hideLoading('sent');
+        }
+
+        async function getMarketRegime() {
+            showLoading('regime');
+            try {
+                const res = await fetch('/api/regime/current?index=^NSEI');
+                const data = await res.json();
+                if (data.detail) throw new Error(data.detail);
+                const regimeClass = data.regime === 'Bull' ? 'badge-green' : data.regime === 'Bear' ? 'badge-red' : 'badge-yellow';
+                let html = `<h3 class="font-bold text-lg mb-3">Nifty 50 Market Regime</h3>
+                <div class="text-center mb-6">
+                    <div class="text-5xl font-black mb-2">${data.regime === 'Bull' ? '🐂' : data.regime === 'Bear' ? '🐻' : '↔️'}</div>
+                    <span class="badge ${regimeClass}" style="font-size:1rem;padding:0.5rem 1.5rem;">${data.regime || 'Unknown'}</span>
+                </div>
+                <div class="grid-2">
+                    <div class="metric"><span class="metric-label">Confidence</span><div class="metric-value">${data.confidence || 0}%</div></div>
+                    <div class="metric"><span class="metric-label">Duration</span><div class="metric-value">${data.regime_duration_days || 0} days</div></div>
+                </div>`;
+                if (data.trading_recommendations) {
+                    html += `<div class="mt-4 pt-4 border-t border-gray-700"><h4 class="font-bold mb-2">Recommendations</h4><ul class="text-sm text-gray-400">`;
+                    for (const rec of data.trading_recommendations.slice(0, 3)) {
+                        html += `<li class="mb-1">${rec}</li>`;
+                    }
+                    html += '</ul></div>';
+                }
+                document.getElementById('regime-result').innerHTML = html;
+            } catch (e) { document.getElementById('regime-result').innerHTML = `<div class="error">Error: ${e.message}</div>`; }
+            hideLoading('regime');
+        }
+    </script>
+</body>
+
+</html>

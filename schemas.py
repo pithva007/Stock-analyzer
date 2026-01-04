@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import List, Optional
+from pydantic import BaseModel, Field
+from typing import List, Optional, Dict
 
 # 1. Schema for Stock Fundamentals (The "Screener" data)
 class StockBase(BaseModel):
@@ -34,4 +34,33 @@ class PortfolioResponse(BaseModel):
     current_value: float
     total_profit: float
     holdings: List[PortfolioItem]
+
+# New schemas for analytics API endpoints
+
+class PortfolioOptimizationRequest(BaseModel):
+    """Request schema for portfolio optimization"""
+    tickers: List[str] = Field(..., min_length=2, max_length=10, description="List of 2-10 stock symbols")
+    capital: float = Field(..., gt=0, description="Total investment capital")
+    risk_tolerance: str = Field(..., pattern="^(low|medium|high)$", description="Risk tolerance level")
     
+class StockComparisonRequest(BaseModel):
+    """Request schema for stock comparison"""
+    tickers: List[str] = Field(..., min_length=2, max_length=4, description="List of 2-4 stock symbols to compare")
+    
+class GoalPlanningRequest(BaseModel):
+    """Request schema for goal-based planning"""
+    capital: float = Field(..., gt=0)
+    horizon: str = Field(..., pattern="^(short_term|medium_term|long_term)$")
+    risk_tolerance: str = Field(..., pattern="^(low|medium|high)$")
+    goal_name: Optional[str] = None
+    goal_amount: Optional[float] = None
+    target_years: Optional[int] = None
+    age: Optional[int] = Field(None, ge=18, le=100)
+
+class BacktestRequest(BaseModel):
+    """Request schema for strategy backtesting"""
+    ticker: str
+    strategy: str = Field(..., pattern="^(buy_hold|ma_crossover|rsi|custom)$")
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None
+    params: Optional[Dict] = Field(default_factory=dict, description="Strategy-specific parameters")

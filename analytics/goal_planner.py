@@ -1,0 +1,395 @@
+"""
+Investment Goal Planner
+Recommends asset allocation based on investment horizon and risk tolerance
+"""
+
+import pandas as pd
+import numpy as np
+from typing import Dict, List
+import logging
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+class GoalPlanner:
+    """Investment goal-based asset allocation advisor."""
+    
+    # Asset allocation templates (equity %, debt %, others %)
+    ALLOCATION_TEMPLATES = {
+        ('short_term', 'low'): {'equity': 30, 'debt': 60, 'cash': 10},
+        ('short_term', 'medium'): {'equity': 40, 'debt': 50, 'cash': 10},
+        ('short_term', 'high'): {'equity': 60, 'debt': 30, 'cash': 10},
+        
+        ('medium_term', 'low'): {'equity': 50, 'debt': 40, 'cash': 10},
+        ('medium_term', 'medium'): {'equity': 60, 'debt': 35, 'cash': 5},
+        ('medium_term', 'high'): {'equity': 75, 'debt': 20, 'cash': 5},
+        
+        ('long_term', 'low'): {'equity': 60, 'debt': 30, 'cash': 10},
+        ('long_term', 'medium'): {'equity': 70, 'debt': 25, 'cash': 5},
+        ('long_term', 'high'): {'equity': 80, 'debt': 15, 'cash': 5},
+    }
+    
+    # Expected returns by asset class
+    EXPECTED_RETURNS = {
+        'equity': 0.12,      # 12% annual
+        'debt': 0.07,        # 7% annual
+        'cash': 0.06         # 6% annual
+    }
+    
+    # Asset class volatility
+    VOLATILITY = {
+        'equity': 0.18,      # 18% annual
+        'debt': 0.05,        # 5% annual
+        'cash': 0.01         # 1% annual
+    }
+    
+    def __init__(self, capital: float, investment_horizon: str, risk_tolerance: str):
+        """
+        Args:
+            capital: Total investment capital
+            investment_horizon: 'short_term' (0-2y), 'medium_term' (2-5y), 'long_term' (5y+)
+            risk_tolerance: 'low', 'medium', 'high'
+        """
+        self.capital = capital
+        self.horizon = investment_horizon.lower()
+        self.risk = risk_tolerance.lower()
+        
+        # Validate inputs
+        if self.horizon not in ['short_term', 'medium_term', 'long_term']:
+            self.horizon = 'medium_term'
+        if self.risk not in ['low', 'medium', 'high']:
+            self.risk = 'medium'
+    
+    def get_allocation(self) -> Dict:
+        """
+        Get recommended asset allocation.
+        
+        Returns:
+            {
+                'allocation': dict with percentages,
+                'amount_by_class': dict with rupee amounts,
+                'rationale': str,
+                'risk_level': str,
+                'expected_metrics': dict
+            }
+        """
+        template_key = (self.horizon, self.risk)
+        allocation = self.ALLOCATION_TEMPLATES.get(template_key, self.ALLOCATION_TEMPLATES[('medium_term', 'medium')])
+        
+        # Calculate amounts
+        amounts = {
+            asset: (pct / 100) * self.capital
+            for asset, pct in allocation.items()
+        }
+        
+        # Calculate expected returns and volatility
+        expected_return = sum(
+            (allocation[asset] / 100) * self.EXPECTED_RETURNS[asset]
+            for asset in allocation
+        )
+        
+        expected_volatility = np.sqrt(sum(
+            ((allocation[asset] / 100) ** 2) * (self.VOLATILITY[asset] ** 2)
+            for asset in allocation
+        ))
+        
+        rationale = self._generate_rationale()
+        
+        return {
+            'allocation': allocation,
+            'amount_by_class': {asset: round(amt, 0) for asset, amt in amounts.items()},
+            'rationale': rationale,
+            'risk_level': self._classify_risk_level(expected_volatility),
+            'expected_metrics': {
+                'annual_return': round(expected_return * 100, 2),
+                'annual_volatility': round(expected_volatility * 100, 2),
+                'expected_value_at_maturity': round(
+                    self.capital * (1 + expected_return) ** self._get_years(), 0
+                )
+            },
+            'rebalancing_frequency': self._get_rebalancing_frequency()
+        }
+    
+    def plan_goal(self, goal_name: str, goal_amount: float, target_years: int) -> Dict:
+        """
+        Plan for a specific goal.
+        
+        Args:
+            goal_name: Name of the goal (e.g., "House Purchase", "Retirement")
+            goal_amount: Target amount needed
+            target_years: Years to achieve goal
+        
+        Returns:
+            {
+                'goal': str,
+                'current_capital': float,
+                'gap': float,
+                'recommended_investment': float,
+                'allocation': dict,
+                'success_probability': float,
+                'action_plan': list
+            }
+        """
+        allocation = self.get_allocation()
+        expected_return = allocation['expected_metrics']['annual_return'] / 100
+        
+        # Calculate future value with current capital
+        future_value = self.capital * (1 + expected_return) ** target_years
+        gap = max(0, goal_amount - future_value)
+        
+        # Calculate monthly SIP needed
+        if gap > 0:
+            # Using FV of annuity formula: FV = P * [((1+r)^n - 1) / r]
+            monthly_rate = (1 + expected_return) ** (1/12) - 1
+            months = target_years * 12
+            monthly_sip = gap / (((1 + monthly_rate) ** months - 1) / monthly_rate) if monthly_rate != 0 else gap / months
+        else:
+            monthly_sip = 0
+        
+        # Success probability (simplified)
+        success_prob = self._calculate_success_probability(expected_return, gap, monthly_sip, target_years)
+        
+        action_plan = self._generate_action_plan(goal_name, monthly_sip, target_years)
+        
+        return {
+            'goal': goal_name,
+            'target_amount': round(goal_amount, 0),
+            'timeline_years': target_years,
+            'current_capital': round(self.capital, 0),
+            'expected_value': round(future_value, 0),
+            'gap': round(gap, 0),
+            'required_monthly_sip': round(monthly_sip, 0),
+            'recommended_allocation': allocation['allocation'],
+            'annual_return_expected': allocation['expected_metrics']['annual_return'],
+            'success_probability': round(success_prob * 100, 1),
+            'action_plan': action_plan,
+            'rebalancing_frequency': allocation['rebalancing_frequency']
+        }
+    
+    def get_life_stage_plan(self, age: int) -> Dict:
+        """
+        Get allocation recommendation based on age (life stage).
+        
+        Args:
+            age: Current age
+        
+        Returns:
+            Age-appropriate allocation plan
+        """
+        if age < 25:
+            horizon = 'long_term'
+            risk = 'high'
+            description = 'Aggressive Growth Phase'
+        elif age < 35:
+            horizon = 'long_term'
+            risk = 'high'
+            description = 'Wealth Building Phase'
+        elif age < 45:
+            horizon = 'medium_term'
+            risk = 'medium'
+            description = 'Balanced Accumulation Phase'
+        elif age < 55:
+            horizon = 'medium_term'
+            risk = 'medium'
+            description = 'Pre-Retirement Accumulation'
+        else:
+            horizon = 'short_term'
+            risk = 'low'
+            description = 'Preservation & Income Phase'
+        
+        # Create plan with age-adjusted parameters
+        old_horizon = self.horizon
+        old_risk = self.risk
+        
+        self.horizon = horizon
+        self.risk = risk
+        
+        allocation = self.get_allocation()
+        
+        self.horizon = old_horizon
+        self.risk = old_risk
+        
+        return {
+            'age': age,
+            'life_stage': description,
+            'recommended_horizon': horizon,
+            'recommended_risk': risk,
+            'allocation': allocation['allocation'],
+            'rationale': f"At age {age}, you are in the {description}. "
+                        f"A {risk} risk profile is appropriate for your time horizon.",
+            'milestones': self._get_age_milestones(age)
+        }
+    
+    def compare_scenarios(self) -> Dict:
+        """
+        Compare different allocation scenarios.
+        
+        Returns:
+            Comparison of conservative, moderate, aggressive scenarios
+        """
+        scenarios = {}
+        
+        for scenario_type, (horizon, risk) in [
+            ('Conservative', ('short_term', 'low')),
+            ('Moderate', ('medium_term', 'medium')),
+            ('Aggressive', ('long_term', 'high'))
+        ]:
+            template_key = (horizon, risk)
+            allocation = self.ALLOCATION_TEMPLATES.get(template_key)
+            
+            expected_return = sum(
+                (allocation[asset] / 100) * self.EXPECTED_RETURNS[asset]
+                for asset in allocation
+            )
+            
+            expected_vol = np.sqrt(sum(
+                ((allocation[asset] / 100) ** 2) * (self.VOLATILITY[asset] ** 2)
+                for asset in allocation
+            ))
+            
+            future_value = self.capital * (1 + expected_return) ** self._get_years()
+            
+            scenarios[scenario_type] = {
+                'allocation': allocation,
+                'expected_annual_return': round(expected_return * 100, 2),
+                'expected_annual_volatility': round(expected_vol * 100, 2),
+                'expected_value_in_5y': round(future_value, 0),
+                'profit': round(future_value - self.capital, 0)
+            }
+        
+        return {
+            'capital': round(self.capital, 0),
+            'scenarios': scenarios,
+            'best_for_returns': 'Aggressive',
+            'best_for_safety': 'Conservative',
+            'recommended': 'Moderate' if self.risk == 'medium' else 'Aggressive' if self.risk == 'high' else 'Conservative'
+        }
+    
+    def _get_years(self) -> int:
+        """Get years based on investment horizon."""
+        horizon_map = {
+            'short_term': 2,
+            'medium_term': 5,
+            'long_term': 10
+        }
+        return horizon_map.get(self.horizon, 5)
+    
+    def _generate_rationale(self) -> str:
+        """Generate rationale for allocation."""
+        rationale_template = {
+            ('short_term', 'low'): "Conservative allocation for short-term goals. Emphasis on capital preservation with moderate growth potential.",
+            ('short_term', 'medium'): "Balanced allocation for short-term horizon. Moderate growth with acceptable volatility.",
+            ('short_term', 'high'): "Aggressive short-term allocation for growth seekers. Higher risk for better returns.",
+            
+            ('medium_term', 'low'): "Low-risk medium-term allocation. Steady growth with capital safety priority.",
+            ('medium_term', 'medium'): "Balanced medium-term allocation. Optimal risk-return trade-off.",
+            ('medium_term', 'high'): "Aggressive medium-term allocation. Growth-oriented with acceptable volatility.",
+            
+            ('long_term', 'low'): "Conservative long-term allocation. Slow but steady wealth accumulation.",
+            ('long_term', 'medium'): "Balanced long-term allocation. Recommended for most long-term investors.",
+            ('long_term', 'high'): "Aggressive long-term allocation. Maximize wealth creation over extended period.",
+        }
+        
+        key = (self.horizon, self.risk)
+        return rationale_template.get(key, "Balanced allocation strategy.")
+    
+    def _classify_risk_level(self, volatility: float) -> str:
+        """Classify risk level based on volatility."""
+        if volatility < 0.05:
+            return 'Very Low Risk'
+        elif volatility < 0.08:
+            return 'Low Risk'
+        elif volatility < 0.12:
+            return 'Medium Risk'
+        elif volatility < 0.15:
+            return 'High Risk'
+        else:
+            return 'Very High Risk'
+    
+    def _get_rebalancing_frequency(self) -> str:
+        """Get recommended rebalancing frequency."""
+        if self.risk == 'high':
+            return 'Quarterly'
+        elif self.risk == 'medium':
+            return 'Semi-annually'
+        else:
+            return 'Annually'
+    
+    def _calculate_success_probability(self, expected_return: float, gap: float, 
+                                       monthly_sip: float, years: int) -> float:
+        """
+        Calculate probability of achieving goal (simplified).
+        """
+        if gap <= 0:
+            return 0.95  # High probability if no gap
+        
+        # Simulate 1000 scenarios with ±2 std dev variance
+        np.random.seed(42)
+        scenarios = []
+        
+        for _ in range(1000):
+            # Random annual return (normal distribution)
+            return_var = expected_return + np.random.normal(0, 0.05)
+            
+            # Calculate final value
+            monthly_return = (1 + return_var) ** (1/12) - 1
+            fv = self.capital * (1 + return_var) ** years
+            fv_sip = monthly_sip * (((1 + monthly_return) ** (years * 12) - 1) / monthly_return) if monthly_return != 0 else monthly_sip * years * 12
+            
+            total_fv = fv + fv_sip
+            scenarios.append(total_fv >= (self.capital + gap))
+        
+        return np.mean(scenarios)
+    
+    def _generate_action_plan(self, goal_name: str, monthly_sip: float, years: int) -> List[str]:
+        """Generate action steps."""
+        return [
+            f"🎯 Goal: {goal_name}",
+            f"💰 Monthly Investment (SIP): ₹{monthly_sip:,.0f}",
+            f"⏱️ Investment Duration: {years} years",
+            f"📊 Follow recommended allocation: {self.get_allocation()['allocation']}",
+            f"📅 Rebalance your portfolio {self._get_rebalancing_frequency().lower()}",
+            "⚠️ Monitor market conditions and adjust if needed",
+            "✅ Track progress against goal quarterly"
+        ]
+    
+    def _get_age_milestones(self, age: int) -> List[str]:
+        """Get financial milestones for age group."""
+        milestones = {
+            'early_career': [
+                "Build emergency fund (6-12 months expenses)",
+                "Start retirement savings early",
+                "Invest aggressively for growth",
+                "Build health insurance coverage"
+            ],
+            'mid_career': [
+                "Diversify investments across asset classes",
+                "Plan for children's education",
+                "Increase life insurance coverage",
+                "Start tax planning strategies"
+            ],
+            'pre_retirement': [
+                "Reduce equity exposure gradually",
+                "Focus on stable income sources",
+                "Plan retirement income streams",
+                "Optimize tax-efficient withdrawals"
+            ],
+            'retirement': [
+                "Shift to capital preservation",
+                "Generate sustainable income",
+                "Plan legacy and succession",
+                "Consider healthcare costs"
+            ]
+        }
+        
+        if age < 30:
+            stage = 'early_career'
+        elif age < 45:
+            stage = 'mid_career'
+        elif age < 60:
+            stage = 'pre_retirement'
+        else:
+            stage = 'retirement'
+        
+        return milestones.get(stage, [])

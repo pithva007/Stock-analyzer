@@ -28,6 +28,25 @@ from nltk.sentiment.vader import SentimentIntensityAnalyzer
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, r2_score
 
+# Import analytics modules
+from analytics.trading_signals import TradingSignalEngine
+from analytics.risk_volatility import RiskAnalyzer
+from analytics.portfolio_optimizer import PortfolioOptimizer
+from analytics.goal_planner import GoalPlanner
+from analytics.comparison_engine import StockComparator
+from analytics.sentiment_analyzer import SentimentAnalyzer
+from analytics.market_regime import MarketRegimeDetector
+from analytics.backtest_engine import BacktestEngine
+from explainability.explainer import ExplainabilityEngine
+
+# Import schemas
+from schemas import (
+    PortfolioOptimizationRequest, 
+    StockComparisonRequest, 
+    GoalPlanningRequest, 
+    BacktestRequest
+)
+
 # --- LOGGING SETUP ---
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -568,12 +587,106 @@ def run_analysis_logic(ticker: str, buy_price: float):
         pnl = ((curr_price - buy_price)/buy_price)*100
         day_change = curr_price - info.get('previousClose', curr_price)
 
+        # --- G1. FETCH AND ANALYZE NEWS WITH SENTIMENT (LAST 30 DAYS) ---
         news = []
+        sentiment_summary = None
         try:
-            for n in (stock.news[:3] if stock.news else []):
-                s = vader.polarity_scores(n['title'])['compound']
-                news.append({"title": n['title'], "label": "🟢" if s>0.05 else "🔴" if s<-0.05 else "⚪", "link": n['link']})
-        except: pass
+            all_news = stock.news if hasattr(stock, 'news') and stock.news else []
+            
+            logger.info(f"Total news articles available from Yahoo Finance for {ticker}: {len(all_news)}")
+            
+            # Filter news from last 30 days
+            one_month_ago = datetime.now() - timedelta(days=30)
+            one_month_ago_timestamp = one_month_ago.timestamp()
+            
+            recent_news = [
+                n for n in all_news
+                if n.get('providerPublishTime', 0) >= one_month_ago_timestamp
+            ]
+            
+            logger.info(f"Found {len(recent_news)} news from last 30 days for {ticker}")
+            
+            if len(all_news) == 0:
+                # No news at all from Yahoo Finance
+                sentiment_summary = {
+                    "label": "No News Data Available",
+                    "class": "neutral",
+                    "score": 0,
+                    "total_news": 0,
+                    "positive": 0,
+                    "negative": 0,
+                    "neutral": 0,
+                    "period": "Last 30 days",
+                    "message": "Yahoo Finance does not have news data for this stock. This is common for smaller or less-covered companies."
+                }
+            elif len(recent_news) == 0:
+                # News exists but none in last 30 days
+                sentiment_summary = {
+                    "label": "No Recent News",
+                    "class": "neutral",
+                    "score": 0,
+                    "total_news": 0,
+                    "positive": 0,
+                    "negative": 0,
+                    "neutral": 0,
+                    "period": "Last 30 days",
+                    "message": f"No news found in the last 30 days. Last news was older than {one_month_ago.strftime('%Y-%m-%d')}."
+                }
+            else:
+                # Get top 3 news for display
+                for n in recent_news[:3]:
+                    s = vader.polarity_scores(n['title'])['compound']
+                    news.append({
+                        "title": n['title'], 
+                        "label": "🟢" if s>0.05 else "🔴" if s<-0.05 else "⚪", 
+                        "link": n['link']
+                    })
+                
+                # Calculate overall sentiment from all recent news
+                sentiment_scores = [vader.polarity_scores(n['title'])['compound'] for n in recent_news]
+                avg_sentiment = sum(sentiment_scores) / len(sentiment_scores)
+                positive_count = sum(1 for s in sentiment_scores if s > 0.05)
+                negative_count = sum(1 for s in sentiment_scores if s < -0.05)
+                
+                if avg_sentiment > 0.2:
+                    sentiment_label = "Highly Positive"
+                    sentiment_class = "positive"
+                elif avg_sentiment > 0.05:
+                    sentiment_label = "Positive"
+                    sentiment_class = "positive"
+                elif avg_sentiment < -0.2:
+                    sentiment_label = "Highly Negative"
+                    sentiment_class = "negative"
+                elif avg_sentiment < -0.05:
+                    sentiment_label = "Negative"
+                    sentiment_class = "negative"
+                else:
+                    sentiment_label = "Neutral"
+                    sentiment_class = "neutral"
+                
+                sentiment_summary = {
+                    "label": sentiment_label,
+                    "class": sentiment_class,
+                    "score": round(avg_sentiment, 3),
+                    "total_news": len(recent_news),
+                    "positive": positive_count,
+                    "negative": negative_count,
+                    "neutral": len(recent_news) - positive_count - negative_count,
+                    "period": "Last 30 days"
+                }
+        except Exception as e:
+            logger.warning(f"News sentiment analysis failed: {e}")
+            sentiment_summary = {
+                "label": "Analysis Failed",
+                "class": "neutral",
+                "score": 0,
+                "total_news": 0,
+                "positive": 0,
+                "negative": 0,
+                "neutral": 0,
+                "period": "Last 30 days",
+                "message": f"Unable to analyze news: {str(e)}"
+            }
 
         # --- G2. PREPARE HISTORICAL DATA FOR INTERACTIVE CHART ---
         history_data = []
@@ -622,7 +735,9 @@ def run_analysis_logic(ticker: str, buy_price: float):
                 "Volume_Ratio": f"{vol_ratio:.2f}x"
             },
             "overview": overview, "shareholding": shareholding, "quarterly": q_data,
-            "pros": pros, "cons": cons, "chart_image": chart_b64, "news": news,
+            "news": news,
+            "sentiment_summary": sentiment_summary,
+            "pros": pros, "cons": cons, "chart_image": chart_b64,
             "history": history_data,
             "timestamp": datetime.now().isoformat()
         }
@@ -639,6 +754,12 @@ def run_analysis_logic(ticker: str, buy_price: float):
 @app.get("/", response_class=HTMLResponse)
 async def index(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
+
+@app.get("/analytics", response_class=HTMLResponse)
+async def analytics_hub(request: Request):
+    """Analytics Hub - All advanced features in one place"""
+    return templates.TemplateResponse("analytics.html", {"request": request})
+
 
 # --- ENHANCED FILE PARSER WITH BETTER ERROR HANDLING ---
 def normalize_symbol(raw_sym: str) -> str:
@@ -864,6 +985,534 @@ def analyze_stock(req: AnalysisRequest):
 @app.get("/health")
 def health_check():
     return {"status": "healthy", "timestamp": datetime.now().isoformat()}
+
+# =============================================================================
+# NEW API ENDPOINTS - ANALYTICS FEATURES
+# =============================================================================
+
+@app.post("/api/optimize/portfolio")
+async def optimize_portfolio(request: PortfolioOptimizationRequest):
+    """
+    Portfolio Optimization using Modern Portfolio Theory
+    Returns optimal allocation weights for maximum Sharpe ratio or minimum volatility
+    """
+    try:
+        logger.info(f"Portfolio optimization request: {request.tickers}")
+        
+        # Normalize tickers - auto-add .NS if not present
+        normalized_tickers = []
+        for ticker in request.tickers:
+            ticker = ticker.strip().upper()
+            if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
+                ticker += '.NS'
+            normalized_tickers.append(ticker)
+        
+        if len(normalized_tickers) < 2:
+            raise HTTPException(status_code=400, detail="Please provide at least 2 stocks for portfolio optimization")
+        
+        # Fetch historical data for all tickers with validation
+        prices_dict = {}
+        failed_tickers = []
+        
+        for ticker in normalized_tickers:
+            try:
+                stock = yf.Ticker(ticker)
+                hist = stock.history(period="1y")
+                
+                if len(hist) < 50:
+                    failed_tickers.append(ticker)
+                    logger.warning(f"Insufficient data for {ticker}")
+                    continue
+                
+                prices_dict[ticker] = hist['Close']
+                logger.info(f"Fetched {len(hist)} days of data for {ticker}")
+                
+            except Exception as e:
+                logger.error(f"Failed to fetch {ticker}: {e}")
+                failed_tickers.append(ticker)
+        
+        if len(prices_dict) < 2:
+            raise HTTPException(
+                status_code=400, 
+                detail=f"Need at least 2 valid stocks. Failed to fetch: {', '.join(failed_tickers)}"
+            )
+        
+        # Create optimizer
+        optimizer = PortfolioOptimizer(prices_dict, risk_free_rate=0.06)
+        
+        # Generate comprehensive optimization report
+        report = optimizer.generate_optimization_report(capital=request.capital)
+        
+        # Add risk tolerance specific recommendation
+        try:
+            risk_recommendation = optimizer.optimize_by_risk_tolerance(request.risk_tolerance)
+            report['risk_based_allocation'] = risk_recommendation
+        except Exception as e:
+            logger.warning(f"Risk-based allocation failed: {e}")
+            report['risk_based_allocation'] = None
+        
+        # Add analysis metadata for trust
+        report['analysis_metadata'] = {
+            'data_points': len(list(prices_dict.values())[0]),
+            'period': '1 year',
+            'risk_free_rate': '6.0%',
+            'method': 'Modern Portfolio Theory (Markowitz)',
+            'optimizer': 'Sequential Least Squares Programming (SLSQP)',
+            'stocks_analyzed': len(prices_dict),
+            'failed_stocks': failed_tickers if failed_tickers else None
+        }
+        
+        # Add quality score
+        avg_volatility = sum([report['individual_stats'][t]['annual_volatility'] for t in prices_dict.keys()]) / len(prices_dict)
+        correlation = report.get('correlation_matrix', {})
+        
+        # Calculate portfolio diversity score (lower correlation = better)
+        avg_correlation = 0
+        if correlation:
+            corr_values = []
+            tickers = list(prices_dict.keys())
+            for i, t1 in enumerate(tickers):
+                for t2 in tickers[i+1:]:
+                    if t1 in correlation and t2 in correlation.get(t1, {}):
+                        corr_values.append(abs(correlation[t1][t2]))
+            avg_correlation = sum(corr_values) / len(corr_values) if corr_values else 0
+        
+        diversity_score = max(0, 100 - (avg_correlation * 100))
+        
+        report['portfolio_quality'] = {
+            'diversity_score': round(diversity_score, 1),
+            'avg_volatility': round(avg_volatility, 2),
+            'quality_rating': 'Excellent' if diversity_score > 70 else 'Good' if diversity_score > 50 else 'Fair' if diversity_score > 30 else 'Poor'
+        }
+        
+        return JSONResponse(report)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Portfolio optimization error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/compare/stocks")
+async def compare_stocks(request: StockComparisonRequest):
+    """
+    Compare 2-4 stocks across fundamentals, growth, risk, and predictions
+    """
+    try:
+        logger.info(f"Stock comparison request: {request.tickers}")
+        
+        if len(request.tickers) < 2 or len(request.tickers) > 4:
+            raise HTTPException(status_code=400, detail="Please provide 2-4 stock symbols")
+        
+        # Normalize tickers - auto-add .NS if not present
+        normalized_tickers = []
+        for ticker in request.tickers:
+            ticker = ticker.strip().upper()
+            if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
+                ticker += '.NS'
+            normalized_tickers.append(ticker)
+        
+        # Fetch data for each stock
+        stocks_data = {}
+        failed_tickers = []
+        
+        for ticker in normalized_tickers:
+            try:
+                stock = yf.Ticker(ticker)
+                hist = stock.history(period="1y")
+                info = stock.info
+                
+                if len(hist) < 10:
+                    logger.warning(f"Insufficient data for {ticker}")
+                    failed_tickers.append(ticker)
+                    continue
+                
+                current_price = float(hist['Close'].iloc[-1]) if len(hist) > 0 else 0
+                
+                stocks_data[ticker] = {
+                    'price': current_price,
+                    'info': info,
+                    'historical': hist,
+                    'fundamentals': {
+                        'pe_ratio': float(info.get('trailingPE') or info.get('forwardPE') or 0),
+                        'roe': float((info.get('returnOnEquity') or 0) * 100),
+                        'market_cap': float(info.get('marketCap') or 0),
+                        'eps': float(info.get('trailingEps') or 0),
+                        'pb_ratio': float(info.get('priceToBook') or 0),
+                        'dividend_yield': float((info.get('dividendYield') or 0) * 100)
+                    }
+                }
+                logger.info(f"Fetched data for {ticker}: Price={current_price}, PE={stocks_data[ticker]['fundamentals']['pe_ratio']}")
+                
+            except Exception as e:
+                logger.error(f"Failed to fetch {ticker}: {e}")
+                failed_tickers.append(ticker)
+        
+        if len(stocks_data) < 2:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Need at least 2 valid stocks. Failed: {', '.join(failed_tickers)}"
+            )
+        
+        # Create comparator with fetched data
+        comparator = StockComparator(stocks_data)
+        
+        # Generate comparison report
+        report = comparator.generate_detailed_comparison()
+        
+        # Simplify for JSON response
+        result = {
+            'tickers': list(stocks_data.keys()),
+            'fundamentals': {},
+            'risk': {},
+            'summary': {},
+            'recommended_stock': None,
+            'failed_stocks': failed_tickers if failed_tickers else None
+        }
+        
+        # Extract fundamentals
+        for ticker in stocks_data.keys():
+            result['fundamentals'][ticker] = stocks_data[ticker]['fundamentals']
+            result['fundamentals'][ticker]['price'] = stocks_data[ticker]['price']
+        
+        # Get risk metrics from report
+        if 'risk' in report and 'risk_metrics' in report['risk']:
+            for ticker in stocks_data.keys():
+                result['risk'][ticker] = {
+                    'volatility': report['risk']['risk_metrics'].get('Volatility (Annual)', {}).get(ticker, 0),
+                    'sharpe_ratio': report['risk']['risk_metrics'].get('Sharpe Ratio', {}).get(ticker, 0),
+                    'max_drawdown': report['risk']['risk_metrics'].get('Max Drawdown', {}).get(ticker, 0)
+                }
+        
+        # Get overall ranking
+        if 'overall_ranking' in report and report['overall_ranking']:
+            result['recommended_stock'] = report['overall_ranking'][0]['symbol']
+            result['summary'] = {
+                'best_value': report['overall_ranking'][0]['symbol'],
+                'best_performance': report['overall_ranking'][0]['symbol'],
+                'overall_score': report['overall_ranking'][0]['overall_score']
+            }
+        
+        return JSONResponse(result)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Stock comparison error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/plan/goal")
+async def plan_goal(request: GoalPlanningRequest):
+    """
+    Goal-based investment planning
+    Returns recommended asset allocation based on horizon and risk tolerance
+    """
+    try:
+        logger.info(f"Goal planning request: {request.horizon}, {request.risk_tolerance}")
+        
+        # Create goal planner
+        planner = GoalPlanner(
+            capital=request.capital,
+            investment_horizon=request.horizon,
+            risk_tolerance=request.risk_tolerance
+        )
+        
+        # Get allocation
+        allocation = planner.get_allocation()
+        
+        # If specific goal provided, plan for it
+        if request.goal_name and request.goal_amount and request.target_years:
+            goal_plan = planner.plan_goal(
+                goal_name=request.goal_name,
+                goal_amount=request.goal_amount,
+                target_years=request.target_years
+            )
+            allocation['goal_specific_plan'] = goal_plan
+        
+        # If age provided, get life stage plan
+        if request.age:
+            life_stage = planner.get_life_stage_plan(request.age)
+            allocation['life_stage_plan'] = life_stage
+        
+        # Add scenario comparison
+        scenarios = planner.compare_scenarios()
+        allocation['scenarios'] = scenarios
+        
+        return JSONResponse(allocation)
+        
+    except Exception as e:
+        logger.error(f"Goal planning error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/sentiment/{symbol}")
+async def get_sentiment(symbol: str):
+    """
+    Get sentiment analysis for a stock based on last 1 month news
+    """
+    try:
+        logger.info(f"Sentiment analysis request: {symbol}")
+        
+        # Normalize symbol - auto-add .NS if not present
+        symbol = symbol.strip().upper()
+        if not symbol.endswith('.NS') and not symbol.endswith('.BO'):
+            symbol += '.NS'
+        
+        # Fetch news
+        stock = yf.Ticker(symbol)
+        all_news = stock.news if hasattr(stock, 'news') and stock.news else []
+        
+        # Filter news from last 1 month
+        one_month_ago = datetime.now() - timedelta(days=30)
+        one_month_ago_timestamp = one_month_ago.timestamp()
+        
+        news_items = [
+            item for item in all_news
+            if item.get('providerPublishTime', 0) >= one_month_ago_timestamp
+        ]
+        
+        logger.info(f"Found {len(news_items)} news articles from last 30 days for {symbol}")
+        
+        if not news_items:
+            return JSONResponse({
+                "symbol": symbol,
+                "aggregate_sentiment": {
+                    "overall_label": "No Recent News",
+                    "overall_score": 0,
+                    "sentiment_trend": "Unknown"
+                },
+                "price_impact_prediction": {
+                    "expected_impact": "Unknown",
+                    "confidence": 0
+                },
+                "news_count": 0,
+                "period": "Last 30 days"
+            })
+        
+        # Format news data with dates
+        news_data = []
+        for item in news_items:
+            try:
+                news_date = datetime.fromtimestamp(item.get('providerPublishTime', 0))
+                news_data.append({
+                    "title": item.get('title', ''),
+                    "link": item.get('link', ''),
+                    "publisher": item.get('publisher', ''),
+                    "date": news_date.isoformat()
+                })
+            except:
+                continue
+        
+        # Create sentiment analyzer
+        analyzer = SentimentAnalyzer(news_data)
+        
+        # Generate report
+        report = analyzer.generate_sentiment_report()
+        report['symbol'] = symbol
+        report['news_count'] = len(news_data)
+        report['period'] = f"Last 30 days ({one_month_ago.strftime('%Y-%m-%d')} to {datetime.now().strftime('%Y-%m-%d')})"
+        report['latest_news'] = news_data[:5]  # Include 5 latest news for reference
+        
+        return JSONResponse(report)
+        
+    except Exception as e:
+        logger.error(f"Sentiment analysis error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/regime/current")
+async def get_market_regime(index: str = "^NSEI"):
+    """
+    Detect current market regime (Bull/Bear/Sideways)
+    """
+    try:
+        logger.info(f"Market regime detection for: {index}")
+        
+        # Fetch index data
+        ticker = yf.Ticker(index)
+        hist = ticker.history(period="1y")
+        
+        if len(hist) < 50:
+            raise HTTPException(status_code=400, detail="Insufficient historical data")
+        
+        # Create regime detector
+        detector = MarketRegimeDetector(hist)
+        
+        # Detect regime using correct method
+        regime_report = detector.detect_regime()
+        regime_report['index'] = index
+        
+        # Add shift prediction
+        try:
+            shift_prediction = detector.predict_regime_shift()
+            regime_report['shift_prediction'] = shift_prediction
+        except:
+            pass
+        
+        return JSONResponse(regime_report)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Market regime detection error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/backtest/strategy")
+async def backtest_strategy(request: BacktestRequest):
+    """
+    Backtest a trading strategy on historical data
+    """
+    try:
+        logger.info(f"Backtest request: {request.strategy} on {request.ticker}")
+        
+        # Normalize ticker - auto-add .NS if not present
+        ticker = request.ticker.strip().upper()
+        if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
+            ticker += '.NS'
+        
+        # Fetch historical data
+        stock = yf.Ticker(ticker)
+        
+        # Determine period based on dates or use default
+        if request.start_date and request.end_date:
+            hist = stock.history(start=request.start_date, end=request.end_date)
+        else:
+            hist = stock.history(period="2y")  # Default 2 years
+        
+        if len(hist) < 100:
+            raise HTTPException(status_code=400, detail="Insufficient historical data for backtesting")
+        
+        # Create backtest engine
+        engine = BacktestEngine(hist, initial_capital=100000)
+        
+        # Run backtest
+        results = engine.generate_backtest_report(
+            strategy=request.strategy,
+            params=request.params or {}
+        )
+        
+        results['ticker'] = request.ticker
+        
+        # Convert Timestamps to strings for JSON serialization
+        if 'equity_curve' in results:
+            simplified_curve = []
+            curve = results['equity_curve']
+            step = max(1, len(curve) // 50)  # Reduce to ~50 points
+            for i, point in enumerate(curve):
+                if i % step == 0:
+                    simplified_curve.append({
+                        'date': str(point['date'])[:10] if hasattr(point['date'], '__str__') else str(point['date']),
+                        'value': round(point['value'], 2)
+                    })
+            results['equity_curve'] = simplified_curve
+        
+        # Convert trade dates
+        if 'trades' in results:
+            for trade in results['trades']:
+                if 'date' in trade:
+                    trade['date'] = str(trade['date'])[:10] if hasattr(trade['date'], '__str__') else str(trade['date'])
+        
+        return JSONResponse(results)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Backtesting error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/analyze/risk/{symbol}")
+async def get_risk_analysis(symbol: str):
+    """
+    Get comprehensive risk analysis for a stock
+    """
+    try:
+        logger.info(f"Risk analysis request: {symbol}")
+        
+        # Fetch historical data
+        stock = yf.Ticker(symbol)
+        hist = stock.history(period="1y")
+        
+        if len(hist) < 50:
+            raise HTTPException(status_code=400, detail="Insufficient historical data")
+        
+        # Create risk analyzer
+        analyzer = RiskAnalyzer(hist)
+        
+        # Generate risk report
+        risk_report = analyzer.generate_risk_report()
+        risk_report['symbol'] = symbol
+        
+        return JSONResponse(risk_report)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Risk analysis error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/analyze/signal")
+async def get_trading_signal(request: AnalysisRequest):
+    """
+    Get trading signal (BUY/HOLD/SELL) with confidence and explanation
+    """
+    try:
+        ticker = request.ticker
+        if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
+            ticker += '.NS'
+        
+        logger.info(f"Trading signal request: {ticker}")
+        
+        # Fetch data
+        stock = yf.Ticker(ticker)
+        hist = stock.history(period="1y")
+        
+        if len(hist) < 200:
+            raise HTTPException(status_code=400, detail="Insufficient historical data")
+        
+        # Add technical indicators (similar to run_analysis_logic)
+        df = hist.copy()
+        
+        # RSI
+        delta = df['Close'].diff()
+        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+        loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+        rs = gain / loss
+        df['RSI'] = 100 - (100 / (1 + rs))
+        
+        # MACD
+        ema_12 = df['Close'].ewm(span=12, adjust=False).mean()
+        ema_26 = df['Close'].ewm(span=26, adjust=False).mean()
+        df['MACD'] = ema_12 - ema_26
+        df['MACD_Signal'] = df['MACD'].ewm(span=9, adjust=False).mean()
+        
+        # Moving Averages
+        df['SMA_10'] = df['Close'].rolling(window=10).mean()
+        df['SMA_50'] = df['Close'].rolling(window=50).mean()
+        df['SMA_200'] = df['Close'].rolling(window=200).mean()
+        
+        df.dropna(inplace=True)
+        
+        # Create trading signal engine
+        signal_engine = TradingSignalEngine(df)
+        
+        # Generate signal
+        signal_result = signal_engine.generate_signal(ml_confidence=0.75)
+        signal_result['ticker'] = ticker
+        signal_result['current_price'] = float(df['Close'].iloc[-1])
+        
+        return JSONResponse(signal_result)
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Trading signal error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=str(e))
+
 
 # --- RUNNER ---
 if __name__ == '__main__':

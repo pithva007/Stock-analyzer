@@ -1,6 +1,7 @@
-from sqlalchemy import Column, Integer, String, Float, ForeignKey
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Text
 from sqlalchemy.orm import relationship
 from database import Base
+from datetime import datetime
 
 class User(Base):
     __tablename__ = "users"
@@ -32,3 +33,68 @@ class Fundamental(Base):
     stock_symbol = Column(String, unique=True, index=True)
     current_price = Column(Float, default=0.0)
     previous_close = Column(Float, default=0.0)
+
+# New models for analytics features
+
+class TradingSignal(Base):
+    """Store trading signals with confidence and explanations"""
+    __tablename__ = "trading_signals"
+    id = Column(Integer, primary_key=True, index=True)
+    symbol = Column(String, index=True)
+    signal = Column(String)  # BUY, HOLD, SELL
+    confidence = Column(Float)
+    rsi = Column(Float)
+    macd = Column(Float)
+    forecast_price = Column(Float)
+    explanation = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+class RiskMetric(Base):
+    """Store risk analysis metrics"""
+    __tablename__ = "risk_metrics"
+    id = Column(Integer, primary_key=True, index=True)
+    symbol = Column(String, index=True)
+    volatility = Column(Float)
+    risk_class = Column(String)  # Low, Medium, High
+    max_drawdown = Column(Float)
+    sharpe_ratio = Column(Float)
+    stability_score = Column(Float)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+class PortfolioOptimization(Base):
+    """Store portfolio optimization results"""
+    __tablename__ = "portfolio_optimizations"
+    id = Column(Integer, primary_key=True, index=True)
+    portfolio_id = Column(String, index=True)
+    symbols = Column(Text)  # JSON string of stock symbols
+    allocation_weights = Column(Text)  # JSON string of weights
+    expected_return = Column(Float)
+    portfolio_volatility = Column(Float)
+    sharpe_ratio = Column(Float)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+class SentimentData(Base):
+    """Store sentiment analysis results"""
+    __tablename__ = "sentiment_data"
+    id = Column(Integer, primary_key=True, index=True)
+    symbol = Column(String, index=True)
+    sentiment_score = Column(Float)  # -1 to 1
+    impact_probability = Column(Float)  # 0 to 100
+    news_count = Column(Integer)
+    sentiment_label = Column(String)  # Positive, Neutral, Negative
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+class BacktestResult(Base):
+    """Store backtesting results"""
+    __tablename__ = "backtest_results"
+    id = Column(Integer, primary_key=True, index=True)
+    strategy_name = Column(String, index=True)
+    symbol = Column(String, index=True)
+    total_return = Column(Float)
+    cagr = Column(Float)
+    sharpe_ratio = Column(Float)
+    max_drawdown = Column(Float)
+    win_rate = Column(Float)
+    total_trades = Column(Integer)
+    performance_rating = Column(String)
+    created_at = Column(DateTime, default=datetime.utcnow)
