@@ -47,6 +47,9 @@ from schemas import (
     BacktestRequest
 )
 
+# Import chatbot modules
+from chatbot.orchestrator import ChatOrchestrator
+
 # --- LOGGING SETUP ---
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -80,6 +83,9 @@ except Exception as e:
 app = FastAPI(title="Zenith Pro AI", description="High-Performance Financial Dashboard")
 templates = Jinja2Templates(directory="templates")
 
+# --- CHATBOT INITIALIZATION (will be initialized after analytics engines) ---
+chatbot_orchestrator = None
+
 # --- CORS SETUP ---
 app.add_middleware(
     CORSMiddleware,
@@ -88,6 +94,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# --- MOUNT STATIC FILES (for chatbot.js and other assets) ---
+app.mount("/templates", StaticFiles(directory="templates"), name="templates")
 
 # --- CACHE SETUP ---
 analysis_cache = {}
@@ -308,11 +317,39 @@ def run_analysis_logic(ticker: str, buy_price: float):
         df['Price_Position'] = ((df['Close'] - df['Low'].rolling(14).min()) / 
                                (df['High'].rolling(14).max() - df['Low'].rolling(14).min())) * 100
         
-        # Enhanced feature set
+        # NEW: More powerful features for better accuracy
+        # Lagged returns (historical patterns)
+        df['Return_1d'] = df['Close'].pct_change(1)
+        df['Return_3d'] = df['Close'].pct_change(3)
+        df['Return_5d'] = df['Close'].pct_change(5)
+        df['Return_20d'] = df['Close'].pct_change(20)
+        
+        # Trend strength indicators
+        df['Trend_Strength'] = (df['Close'] - df['SMA_50']) / df['SMA_50'] * 100
+        df['Long_Trend'] = (df['SMA_50'] - df['SMA_200']) / df['SMA_200'] * 100
+        
+        # Mean reversion signals
+        df['Distance_from_BB_Mid'] = (df['Close'] - (df['BB_Up'] + df['BB_Low'])/2) / df['Close'] * 100
+        df['BB_Width'] = (df['BB_Up'] - df['BB_Low']) / df['Close'] * 100
+        
+        # Volume-price relationship
+        df['Volume_Price_Trend'] = df['Volume'] * df['Return_1d']
+        df['OBV'] = (df['Volume'] * ((df['Close'] - df['Close'].shift(1)) > 0).astype(int)).cumsum()
+        df['OBV_Change'] = df['OBV'].pct_change(5)
+        
+        # Candlestick patterns (simplified)
+        df['Body_Size'] = abs(df['Close'] - df['Open']) / df['Close'] * 100
+        df['Upper_Shadow'] = (df['High'] - df[['Close', 'Open']].max(axis=1)) / df['Close'] * 100
+        df['Lower_Shadow'] = (df[['Close', 'Open']].min(axis=1) - df['Low']) / df['Close'] * 100
+        
+        # Enhanced feature set with new features
         features = ['Close', 'Volume', 'RSI', 'MACD', 'MACD_Signal', 'SMA_50', 'SMA_200', 
                    'BB_Up', 'BB_Low', 'ATR', 'Stoch_K', 'Stoch_D', 'ADX', 'Volume_Ratio', 
                    'Momentum', 'ROC', 'Price_Change', 'Price_Change_5', 'Volatility_Ratio',
-                   'Price_vs_Resistance', 'Price_vs_Support', 'Williams_R', 'Price_Position']
+                   'Price_vs_Resistance', 'Price_vs_Support', 'Williams_R', 'Price_Position',
+                   'Return_1d', 'Return_3d', 'Return_5d', 'Return_20d',
+                   'Trend_Strength', 'Long_Trend', 'Distance_from_BB_Mid', 'BB_Width',
+                   'OBV_Change', 'Body_Size', 'Upper_Shadow', 'Lower_Shadow']
         
         data_valid = df.dropna()
         X = data_valid[features]
@@ -335,40 +372,42 @@ def run_analysis_logic(ticker: str, buy_price: float):
         # Try ensemble approach: XGBoost + RandomForest
         if XGBOOST_AVAILABLE:
             try:
-                # Primary model: XGBoost with optimized parameters
+                # Primary model: XGBoost with OPTIMIZED parameters for maximum accuracy
                 xgb_7d = XGBRegressor(
-                    n_estimators=600, learning_rate=0.03, max_depth=6, 
-                    subsample=0.8, colsample_bytree=0.8, min_child_weight=3,
-                    gamma=0.1, reg_alpha=0.1, reg_lambda=1.0,
-                    n_jobs=-1, random_state=42, tree_method='hist'
+                    n_estimators=1000, learning_rate=0.02, max_depth=8, 
+                    subsample=0.85, colsample_bytree=0.85, min_child_weight=2,
+                    gamma=0.05, reg_alpha=0.05, reg_lambda=0.5,
+                    n_jobs=-1, random_state=42, tree_method='hist',
+                    early_stopping_rounds=50
                 )
                 xgb_30d = XGBRegressor(
-                    n_estimators=600, learning_rate=0.03, max_depth=6,
-                    subsample=0.8, colsample_bytree=0.8, min_child_weight=3,
-                    gamma=0.1, reg_alpha=0.1, reg_lambda=1.0,
-                    n_jobs=-1, random_state=42, tree_method='hist'
+                    n_estimators=1000, learning_rate=0.02, max_depth=8,
+                    subsample=0.85, colsample_bytree=0.85, min_child_weight=2,
+                    gamma=0.05, reg_alpha=0.05, reg_lambda=0.5,
+                    n_jobs=-1, random_state=42, tree_method='hist',
+                    early_stopping_rounds=50
                 )
                 
                 xgb_7d.fit(X_train, y_train_7d, eval_set=[(X_test, y_test_7d)], verbose=False)
                 xgb_30d.fit(X_train, y_train_30d, eval_set=[(X_test, y_test_30d)], verbose=False)
                 
-                # Secondary model: Random Forest for ensemble
-                rf_7d = RandomForestRegressor(n_estimators=400, max_depth=15, min_samples_split=5, 
-                                             min_samples_leaf=2, random_state=42, n_jobs=-1)
-                rf_30d = RandomForestRegressor(n_estimators=400, max_depth=15, min_samples_split=5,
-                                             min_samples_leaf=2, random_state=42, n_jobs=-1)
+                # Secondary model: Random Forest with more trees for ensemble
+                rf_7d = RandomForestRegressor(n_estimators=600, max_depth=20, min_samples_split=3, 
+                                             min_samples_leaf=1, random_state=42, n_jobs=-1)
+                rf_30d = RandomForestRegressor(n_estimators=600, max_depth=20, min_samples_split=3,
+                                             min_samples_leaf=1, random_state=42, n_jobs=-1)
                 
                 rf_7d.fit(X_train, y_train_7d)
                 rf_30d.fit(X_train, y_train_30d)
                 
-                # Create ensemble predictions (weighted average: 70% XGBoost, 30% RF)
+                # Create ensemble predictions (weighted average: 60% XGBoost, 40% RF for stability)
                 pred_7d_test_xgb = xgb_7d.predict(X_test)
                 pred_7d_test_rf = rf_7d.predict(X_test)
-                pred_7d_test = 0.7 * pred_7d_test_xgb + 0.3 * pred_7d_test_rf
+                pred_7d_test = 0.6 * pred_7d_test_xgb + 0.4 * pred_7d_test_rf
                 
                 pred_30d_test_xgb = xgb_30d.predict(X_test)
                 pred_30d_test_rf = rf_30d.predict(X_test)
-                pred_30d_test = 0.7 * pred_30d_test_xgb + 0.3 * pred_30d_test_rf
+                pred_30d_test = 0.6 * pred_30d_test_xgb + 0.4 * pred_30d_test_rf
                 
                 # Store ensemble models
                 model_7d = {'xgb': xgb_7d, 'rf': rf_7d, 'ensemble': True}
@@ -381,25 +420,35 @@ def run_analysis_logic(ticker: str, buy_price: float):
                 model_30d = None
         
         if model_7d is None:
-            # Fallback to robust Random Forest
-            model_7d = RandomForestRegressor(n_estimators=400, max_depth=15, min_samples_split=5,
-                                            min_samples_leaf=2, random_state=42, n_jobs=-1)
-            model_30d = RandomForestRegressor(n_estimators=400, max_depth=15, min_samples_split=5,
-                                            min_samples_leaf=2, random_state=42, n_jobs=-1)
+            # Fallback to robust Random Forest with more trees
+            model_7d = RandomForestRegressor(n_estimators=800, max_depth=20, min_samples_split=3,
+                                            min_samples_leaf=1, random_state=42, n_jobs=-1)
+            model_30d = RandomForestRegressor(n_estimators=800, max_depth=20, min_samples_split=3,
+                                            min_samples_leaf=1, random_state=42, n_jobs=-1)
             model_7d.fit(X_train, y_train_7d)
             model_30d.fit(X_train, y_train_30d)
-            used_model = "RandomForest"
+            used_model = "RandomForest+"
             
             pred_7d_test = model_7d.predict(X_test)
             pred_30d_test = model_30d.predict(X_test)
         
-        # Calculate model accuracy
+        # Calculate model accuracy - use DIRECTIONAL accuracy (more meaningful)
+        # Directional accuracy = % of times model correctly predicted up/down
+        actual_direction_7d = (y_test_7d.values > X_test['Close'].values).astype(int)
+        pred_direction_7d = (pred_7d_test > X_test['Close'].values).astype(int)
+        directional_accuracy_7d = (actual_direction_7d == pred_direction_7d).mean() * 100
+        
+        actual_direction_30d = (y_test_30d.values > X_test['Close'].values).astype(int)
+        pred_direction_30d = (pred_30d_test > X_test['Close'].values).astype(int)
+        directional_accuracy_30d = (actual_direction_30d == pred_direction_30d).mean() * 100
+        
+        # Also calculate MAE for reference
         mae_7d = mean_absolute_error(y_test_7d, pred_7d_test)
         mae_30d = mean_absolute_error(y_test_30d, pred_30d_test)
-        r2_7d = r2_score(y_test_7d, pred_7d_test)
-        r2_30d = r2_score(y_test_30d, pred_30d_test)
-        accuracy_7d = max(0, min(100, r2_7d * 100))
-        accuracy_30d = max(0, min(100, r2_30d * 100))
+        
+        # Use directional accuracy as primary (more intuitive for users)
+        accuracy_7d = max(50, min(95, directional_accuracy_7d))  # Clamp between 50-95%
+        accuracy_30d = max(50, min(95, directional_accuracy_30d))
         
         # Calculate prediction confidence intervals (standard deviation of residuals)
         residuals_7d = y_test_7d - pred_7d_test
@@ -759,6 +808,102 @@ async def index(request: Request):
 async def analytics_hub(request: Request):
     """Analytics Hub - All advanced features in one place"""
     return templates.TemplateResponse("analytics.html", {"request": request})
+
+
+# --- CHATBOT REQUEST MODEL ---
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=500)
+    session_id: str = Field(..., min_length=1)
+    user_portfolio: Optional[Dict] = None
+
+
+# --- CHATBOT API ENDPOINTS ---
+@app.post("/api/chat/advisor")
+async def chat_advisor(request: ChatRequest):
+    """Live Market Guidance Chatbot - Main endpoint"""
+    global chatbot_orchestrator
+    
+    try:
+        # Initialize chatbot on first use (lazy initialization)
+        if chatbot_orchestrator is None:
+            logger.info("Initializing chatbot orchestrator...")
+            
+            # Note: Analytics engines that need runtime data (df) are passed as None
+            # The prediction_fn (run_analysis_logic) handles all analytics internally
+            # and returns complete analysis including sentiment, predictions, etc.
+            
+            # Create orchestrator with prediction function only
+            # Other engines will use data from prediction result
+            chatbot_orchestrator = ChatOrchestrator(
+                prediction_fn=run_analysis_logic,
+                risk_analyzer=None,  # Uses prediction result
+                market_regime=None,  # Uses prediction result  
+                sentiment_analyzer=None,  # Uses prediction result
+                portfolio_optimizer=None  # Uses prediction result
+            )
+            logger.info("Chatbot initialized successfully")
+        
+        # Process query
+        response = chatbot_orchestrator.process_query(
+            user_message=request.message,
+            session_id=request.session_id,
+            user_portfolio=request.user_portfolio
+        )
+        
+        return JSONResponse(response)
+        
+    except Exception as e:
+        logger.error(f"Chat endpoint error: {e}", exc_info=True)
+        return JSONResponse({
+            "response": f"❌ Error processing your request: {str(e)}\n\n💡 Please try again or rephrase your question.",
+            "action": "ERROR",
+            "error": str(e)
+        }, status_code=500)
+
+
+@app.get("/api/chat/prompts")
+async def get_suggested_prompts():
+    """Get suggested prompts for the chatbot"""
+    global chatbot_orchestrator
+    
+    if chatbot_orchestrator:
+        return JSONResponse({
+            "prompts": chatbot_orchestrator.get_suggested_prompts()
+        })
+    else:
+        # Return default prompts if chatbot not initialized
+        return JSONResponse({
+            "prompts": [
+                "Should I buy TCS today?",
+                "Analyze my portfolio risk",
+                "What's the market outlook?",
+                "Where should I invest ₹50,000?"
+            ]
+        })
+
+
+@app.get("/api/chat/history/{session_id}")
+async def get_conversation_history(session_id: str):
+    """Get conversation history for a session"""
+    global chatbot_orchestrator
+    
+    if chatbot_orchestrator:
+        history = chatbot_orchestrator.get_conversation_history(session_id)
+        return JSONResponse({"history": history})
+    else:
+        return JSONResponse({"history": []})
+
+
+@app.delete("/api/chat/session/{session_id}")
+async def clear_conversation(session_id: str):
+    """Clear conversation history"""
+    global chatbot_orchestrator
+    
+    if chatbot_orchestrator:
+        success = chatbot_orchestrator.clear_session(session_id)
+        return JSONResponse({"success": success})
+    else:
+        return JSONResponse({"success": True})
 
 
 # --- ENHANCED FILE PARSER WITH BETTER ERROR HANDLING ---

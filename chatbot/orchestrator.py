@@ -1,0 +1,237 @@
+"""
+Chat Orchestrator - Main coordinator for conversational AI
+"""
+import logging
+from typing import Dict, Optional
+from datetime import datetime
+from .intent_classifier import IntentClassifier, Intent
+from .query_router import QueryRouter
+from .response_synthesizer import ResponseSynthesizer
+from .nlg_generator import NLGGenerator
+from .decision_engine import DecisionIntelligenceEngine
+
+logger = logging.getLogger(__name__)
+
+
+class ConversationContext:
+    """Manages conversation history and context"""
+    
+    def __init__(self, session_id: str):
+        self.session_id = session_id
+        self.history = []
+        self.last_ticker = None
+        self.last_intent = None
+        self.created_at = datetime.now()
+    
+    def add_turn(self, user_message: str, bot_response: str, metadata: Dict):
+        """Add a conversation turn"""
+        self.history.append({
+            'user': user_message,
+            'bot': bot_response,
+            'timestamp': datetime.now().isoformat(),
+            'metadata': metadata
+        })
+        
+        # Update context tracking
+        if 'ticker' in metadata.get('entities', {}):
+            self.last_ticker = metadata['entities']['ticker']
+        self.last_intent = metadata.get('intent')
+        
+        # Keep only last 10 turns
+        if len(self.history) > 10:
+            self.history = self.history[-10:]
+    
+    def get_context_dict(self) -> Dict:
+        """Get context as dictionary for intent classification"""
+        return {
+            'last_ticker': self.last_ticker,
+            'last_intent': self.last_intent,
+            'history_length': len(self.history)
+        }
+
+
+class ChatOrchestrator:
+    """
+    Main orchestrator for the chatbot
+    Coordinates intent classification, analytics routing, and response generation
+    """
+    
+    def __init__(self, prediction_fn, risk_analyzer, market_regime, 
+                 sentiment_analyzer, portfolio_optimizer, trading_signals=None):
+        """
+        Initialize orchestrator with analytics engines
+        
+        Args:
+            prediction_fn: Main stock analysis function
+            risk_analyzer: Risk analysis module
+            market_regime: Market regime detector
+            sentiment_analyzer: Sentiment analyzer
+            portfolio_optimizer: Portfolio optimizer
+            trading_signals: Trading signals engine (optional)
+        """
+        self.intent_classifier = IntentClassifier()
+        self.query_router = QueryRouter(
+            prediction_fn=prediction_fn,
+            risk_analyzer=risk_analyzer,
+            market_regime=market_regime,
+            sentiment_analyzer=sentiment_analyzer,
+            portfolio_optimizer=portfolio_optimizer,
+            trading_signals=trading_signals
+        )
+        self.synthesizer = ResponseSynthesizer()
+        self.decision_engine = DecisionIntelligenceEngine()  # Decision Intelligence Engine
+        self.nlg = NLGGenerator()
+        
+        # Session management (in-memory for now)
+        self.sessions: Dict[str, ConversationContext] = {}
+    
+    def process_query(self, user_message: str, session_id: str, 
+                     user_portfolio: Optional[Dict] = None) -> Dict:
+        """
+        Process user query and generate response
+        
+        Args:
+            user_message: Natural language query from user
+            session_id: Unique session identifier
+            user_portfolio: User's portfolio holdings (optional)
+            
+        Returns:
+            Response dictionary with message, action, insights, etc.
+        """
+        try:
+            # Get or create session context
+            context = self._get_or_create_session(session_id)
+            
+            # Step 1: Classify intent
+            intent_result = self.intent_classifier.classify(
+                user_message, 
+                context.get_context_dict()
+            )
+            
+            logger.info(f"Intent classified: {intent_result.intent_type} ({intent_result.confidence})")
+            
+            # Step 2: Route to analytics
+            analytics_data = self.query_router.route(
+                intent=intent_result.intent_type,
+                entities=intent_result.entities,
+                user_portfolio=user_portfolio
+            )
+            
+            # Step 3: Synthesize decision
+            decision = self.synthesizer.synthesize(
+                analytics_data=analytics_data,
+                intent=intent_result.intent_type,
+                entities=intent_result.entities
+            )
+            
+            # Step 4: Generate natural language response
+            response_text = self.nlg.generate(
+                decision=decision,
+                intent=intent_result.intent_type,
+                entities=intent_result.entities
+            )
+            
+            # Step 5: Generate follow-up prompts
+            follow_up_prompts = self.nlg.generate_follow_up_prompts(
+                intent=intent_result.intent_type,
+                entities=intent_result.entities
+            )
+            
+            # Build response
+            response = {
+                'response': response_text,
+                'action': decision.get('action', 'HOLD'),
+                'confidence': decision.get('confidence', 'MEDIUM'),
+                'confidence_score': decision.get('confidence_score', 50),
+                'intent': intent_result.intent_type,
+                'entities': intent_result.entities,
+                'key_insights': self._format_insights(decision.get('key_factors', [])),
+                'risks': self._format_risks(decision.get('risk_factors', [])),
+                'follow_up_prompts': follow_up_prompts,
+                'session_id': session_id,
+                'timestamp': datetime.now().isoformat()
+            }
+            
+            # Update conversation context
+            context.add_turn(
+                user_message=user_message,
+                bot_response=response_text,
+                metadata={
+                    'intent': intent_result.intent_type,
+                    'entities': intent_result.entities,
+                    'action': decision.get('action')
+                }
+            )
+            
+            return response
+        
+        except Exception as e:
+            logger.error(f"Error processing query: {e}", exc_info=True)
+            return {
+                'response': f"❌ I encountered an error processing your request: {str(e)}\n\n💡 Please try rephrasing your question or contact support if the issue persists.",
+                'action': 'ERROR',
+                'confidence': 'LOW',
+                'confidence_score': 0,
+                'error': str(e),
+                'session_id': session_id,
+                'timestamp': datetime.now().isoformat()
+            }
+    
+    def _get_or_create_session(self, session_id: str) -> ConversationContext:
+        """Get existing session or create new one"""
+        if session_id not in self.sessions:
+            self.sessions[session_id] = ConversationContext(session_id)
+        return self.sessions[session_id]
+    
+    def get_conversation_history(self, session_id: str) -> list:
+        """Get conversation history for a session"""
+        if session_id in self.sessions:
+            return self.sessions[session_id].history
+        return []
+    
+    def clear_session(self, session_id: str) -> bool:
+        """Clear a conversation session"""
+        if session_id in self.sessions:
+            del self.sessions[session_id]
+            return True
+        return False
+    
+    def get_suggested_prompts(self) -> list:
+        """Get suggested prompts for users"""
+        return self.intent_classifier.get_suggested_prompts()
+    
+    def _format_insights(self, factors: list) -> list:
+        """Format factors as insights"""
+        insights = []
+        for factor in factors[:3]:  # Top 3 insights
+            if isinstance(factor, dict):
+                insights.append({
+                    'type': factor.get('factor', 'insight'),
+                    'message': factor.get('detail', str(factor)),
+                    'confidence': factor.get('confidence', 'MEDIUM')
+                })
+            elif isinstance(factor, str):
+                insights.append({
+                    'type': 'insight',
+                    'message': factor,
+                    'confidence': 'MEDIUM'
+                })
+        return insights
+    
+    def _format_risks(self, risk_factors: list) -> list:
+        """Format risk factors"""
+        risks = []
+        for risk in risk_factors[:3]:  # Top 3 risks
+            if isinstance(risk, dict):
+                risks.append({
+                    'type': risk.get('risk', 'risk'),
+                    'message': risk.get('detail', str(risk)),
+                    'severity': risk.get('severity', 'MEDIUM')
+                })
+            elif isinstance(risk, str):
+                risks.append({
+                    'type': 'risk',
+                    'message': risk,
+                    'severity': 'MEDIUM'
+                })
+        return risks
