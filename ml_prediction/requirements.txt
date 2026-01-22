@@ -1,0 +1,32 @@
+# Core ML Dependencies for Stock1 ML Prediction Module
+# Install with: pip install -r ml_prediction/requirements.txt
+
+# Deep Learning
+torch>=2.0.0
+transformers>=4.30.0
+scikit-learn>=1.3.0
+
+# XGBoost
+xgboost>=1.7.0
+
+# Data Processing
+pandas>=2.0.0
+numpy>=1.24.0
+pyarrow>=12.0.0  # For Parquet storage
+
+# Technical Indicators (if not already installed)
+ta-lib; platform_system != "Windows"  # Technical analysis library (optional)
+
+# Explainability
+shap>=0.42.0
+
+# Backtesting (lightweight alternative to vectorbt)
+# We'll build custom backtesting using pandas
+
+# Optional: Advanced models (install separately if needed)
+# pytorch-forecasting>=1.0.0  # For TFT (requires pytorch-lightning)
+# pytorch-lightning>=2.0.0
+
+# Testing
+pytest>=7.0.0
+pytest-cov>=4.0.0

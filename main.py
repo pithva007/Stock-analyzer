@@ -2149,6 +2149,156 @@ async def api_live_session_summary():
         logger.error(f"Live session summary error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
+# =============================================================================
+# NEW ENDPOINTS - ADVANCED ML PREDICTION MODULE
+# =============================================================================
+
+# Import ML prediction module (lazy import to avoid startup issues)
+try:
+    from ml_prediction.serving.predictor import get_predictor
+    ML_PREDICTION_AVAILABLE = True
+except Exception as e:
+    logger.warning(f"ML prediction module not available: {e}")
+    ML_PREDICTION_AVAILABLE = False
+
+
+@app.post("/api/ml/predict")
+async def ml_predict_endpoint(ticker: str, model: Optional[str] = None):
+    """
+    Advanced ML prediction endpoint using TFT, LSTM, and XGBoost models.
+    
+    Args:
+        ticker: Stock ticker symbol (auto-adds .NS if needed)
+        model: Optional specific model to use ('xgboost_price_only', 'lstm', etc.)
+               If None, returns ensemble prediction from all models
+    
+    Returns:
+        JSON with predictions, confidence scores, and interpretability data
+    
+    Example:
+        POST /api/ml/predict?ticker=RELIANCE
+        
+        Response:
+        {
+            "ticker": "RELIANCE.NS",
+            "timestamp": "2026-01-11T13:30:00",
+            "current_price": 2850.50,
+            "predictions": {
+                "xgboost_price_only": {
+                    "predicted_return": 0.015,
+                    "confidence": 0.65,
+                    "model_type": "xgboost"
+                },
+                "lstm": {
+                    "predicted_return": 0.018,
+                    "confidence": 0.72,
+                    "model_type": "lstm"
+                },
+               "ensemble": {
+                    "predicted_return": 0.016,
+                    "confidence": 0.75,
+                    "model_type": "ensemble"
+                }
+            }
+        }
+    """
+    if not ML_PREDICTION_AVAILABLE:
+        raise HTTPException(
+            status_code=503,
+            detail="ML prediction module not available. Please ensure dependencies are installed."
+        )
+    
+    try:
+        # Normalize ticker
+        ticker = ticker.strip().upper()
+        if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
+            ticker += '.NS'
+        
+        # Get predictor instance
+        predictor = get_predictor()
+        
+        # Generate prediction
+        result = predictor.predict_single(ticker, model_name=model, use_cache=True)
+        
+        if 'error' in result:
+            raise HTTPException(status_code=400, detail=result['error'])
+        
+        return JSONResponse(result)
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"ML prediction error: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Prediction failed: {str(e)}")
+
+
+@app.get("/api/ml/models/info")
+async def ml_models_info():
+    """
+    Get information about loaded ML models.
+    
+    Returns:
+        JSON with model information, cache stats, and available models
+    
+    Example:
+        GET /api/ml/models/info
+        
+        Response:
+        {
+            "num_models_loaded": 3,
+            "models": ["xgboost_price_only", "xgboost_price_vader", "lstm"],
+            "cache_size": 15,
+            "cache_ttl_seconds": 300
+        }
+    """
+    if not ML_PREDICTION_AVAILABLE:
+        return JSONResponse({
+            "available": False,
+            "message": "ML prediction module not installed"
+        })
+    
+    try:
+        predictor = get_predictor()
+        info = predictor.get_model_info()
+        info['available'] = True
+        return JSONResponse(info)
+    
+    except Exception as e:
+        logger.error(f"Error getting model info: {e}")
+        return JSONResponse({
+            "available": False,
+            "error": str(e)
+        })
+
+
+@app.get("/api/ml/health")
+async def ml_health_check():
+    """
+    Health check for ML prediction system.
+    
+    Returns:
+        JSON with system health status
+    """
+    health_status = {
+        "ml_module_available": ML_PREDICTION_AVAILABLE,
+        "timestamp": datetime.now().isoformat()
+    }
+    
+    if ML_PREDICTION_AVAILABLE:
+        try:
+            predictor = get_predictor()
+            model_info = predictor.get_model_info()
+            health_status["models_loaded"] = model_info.get('num_models_loaded', 0)
+            health_status["status"] = "healthy" if model_info.get('num_models_loaded', 0) > 0 else "no_models_loaded"
+        except Exception as e:
+            health_status["status"] = "error"
+            health_status["error"] = str(e)
+    else:
+        health_status["status"] = "unavailable"
+        health_status["message"] = "Install ML dependencies: pip install -r ml_prediction/requirements.txt"
+    
+    return JSONResponse(health_status)
+
 
 # --- RUNNER ---
 if __name__ == '__main__':

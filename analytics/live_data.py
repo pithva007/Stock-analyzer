@@ -37,7 +37,7 @@ LIVE_CONFIG = {
     "post_market_close": time(15, 40),# 3:40 PM IST (post-market)
     "refresh_interval": 5,            # seconds between updates
     "timezone": "Asia/Kolkata",
-    "simulation_mode": True,          # Set False when using real API
+    "simulation_mode": False,         # NOW USING REAL-TIME DATA! ✅
     "simulation_volatility": 0.001,   # Price movement per tick (0.1%)
 }
 
@@ -593,10 +593,11 @@ class LiveDataEngine:
 
 
 # =============================================================================
-# SINGLETON INSTANCE
+# SINGLETON INSTANCE (Reinitialize to pick up config changes)
 # =============================================================================
 
 live_data_engine = LiveDataEngine(simulation_mode=LIVE_CONFIG["simulation_mode"])
+
 
 
 # =============================================================================
