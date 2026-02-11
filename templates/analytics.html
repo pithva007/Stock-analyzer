@@ -9,6 +9,7 @@
         rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
         :root {
@@ -245,6 +246,40 @@
             color: var(--danger);
             padding: 0.5rem;
         }
+
+        /* Chart Specific Styles */
+        .period-selector {
+            display: flex;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+
+        .period-btn {
+            padding: 0.5rem 1rem;
+            background: var(--surface-light);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            color: var(--text);
+            cursor: pointer;
+            transition: all 0.3s;
+            font-size: 0.9rem;
+            font-weight: 500;
+        }
+
+        .period-btn:hover {
+            background: var(--surface);
+            border-color: var(--primary);
+        }
+
+        .period-btn.active {
+            background: var(--primary);
+            border-color: var(--primary);
+            color: white;
+        }
+
+        #chart-tooltip {
+            font-family: 'Inter', sans-serif;
+        }
     </style>
 </head>
 
@@ -270,6 +305,7 @@
             <div class="tab" onclick="showTab('goal')">🎯 Goal Planner</div>
             <div class="tab" onclick="showTab('sentiment')">💭 Sentiment</div>
             <div class="tab" onclick="showTab('regime')">📈 Market Regime</div>
+            <div class="tab" onclick="showTab('chart')">📈 Chart View</div>
         </div>
 
         <!-- Portfolio Optimizer -->
@@ -459,6 +495,54 @@
                     <div class="spinner"></div><span class="ml-2">Analyzing market...</span>
                 </div>
                 <div id="regime-result" class="result-box" style="display:none;"></div>
+            </div>
+        </div>
+
+        <!-- Chart View -->
+        <div id="chart" class="tab-content">
+            <div class="card">
+                <h2 class="text-2xl font-bold mb-2">📈 Interactive Stock Chart</h2>
+                <p class="text-gray-400 mb-4">View professional candlestick charts with OHLCV data tooltips</p>
+
+                <div class="grid-2 mb-4">
+                    <div>
+                        <label class="block text-sm font-medium mb-2">Stock Name</label>
+                        <input type="text" id="chart-ticker" class="input" placeholder="RELIANCE, TCS, HDFCBANK">
+                    </div>
+                    <div class="flex items-end">
+                        <button onclick="loadChart()" class="btn btn-primary w-full" id="chart-btn">
+                            <i class="fa-solid fa-chart-candlestick"></i>
+                            Load Chart
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Time Period Selector -->
+                <div class="period-selector mb-4" id="period-selector" style="display:none;">
+                    <button class="period-btn" data-period="1mo">1M</button>
+                    <button class="period-btn" data-period="6mo">6M</button>
+                    <button class="period-btn active" data-period="1y">1Yr</button>
+                    <button class="period-btn" data-period="3y">3Yr</button>
+                    <button class="period-btn" data-period="5y">5Yr</button>
+                    <button class="period-btn" data-period="10y">10Yr</button>
+                    <button class="period-btn" data-period="max">Max</button>
+                </div>
+
+                <div class="loading" id="chart-loading">
+                    <div class="spinner"></div><span class="ml-2">Loading chart data...</span>
+                </div>
+
+                <!-- Chart Container -->
+                <div id="chart-container"
+                    style="display:none; background: #131722; border-radius: 12px; overflow: hidden; position: relative;">
+                    <div id="chart-info"
+                        style="padding: 12px; color: #94a3b8; font-size: 14px; border-bottom: 1px solid #2d3748;">
+                        <span id="chart-stock-name" style="font-weight: bold; color: #ffffff;"></span>
+                        <span id="chart-price-info" style="margin-left: 16px;"></span>
+                    </div>
+                    <div id="price-chart" style="height: 400px;"></div>
+                    <div id="volume-chart" style="height: 120px;"></div>
+                </div>
             </div>
         </div>
     </div>
@@ -808,6 +892,211 @@
             } catch (e) { document.getElementById('regime-result').innerHTML = `<div class="error">Error: ${e.message}</div>`; }
             hideLoading('regime');
         }
+
+        // --- CHART FUNCTIONALITY ---
+        let priceChart = null;
+        let volumeChart = null;
+        let candlestickSeries = null;
+        let volumeSeries = null;
+
+        async function loadChart() {
+            const ticker = document.getElementById('chart-ticker').value.trim().toUpperCase();
+            if (!ticker) { alert('Please enter a stock symbol'); return; }
+
+            const period = document.querySelector('.period-btn.active')?.dataset.period || '1y';
+
+            showLoading('chart');
+            document.getElementById('chart-container').style.display = 'none';
+
+            try {
+                const res = await fetch(`/api/chart/ohlcv/${ticker}?period=${period}`);
+                const data = await res.json();
+
+                if (data.error) throw new Error(data.error);
+
+                renderChart(data);
+                document.getElementById('period-selector').style.display = 'flex';
+            } catch (e) {
+                alert('Error: ' + e.message);
+                document.getElementById('period-selector').style.display = 'none';
+            }
+            hideLoading('chart');
+        }
+
+        function renderChart(data) {
+            // Update stock info
+            document.getElementById('chart-stock-name').textContent = `${data.name} (${data.ticker.replace('.NS', '').replace('.BO', '')})`;
+
+            const changeColor = data.change >= 0 ? '#26a69a' : '#ef5350';
+            const changeSymbol = data.change >= 0 ? '+' : '';
+            document.getElementById('chart-price-info').innerHTML = `
+                ₹${data.current_price.toFixed(2)} 
+                <span style="color: ${changeColor}; font-weight: 600;">
+                    ${changeSymbol}₹${data.change.toFixed(2)} (${changeSymbol}${data.change_percent.toFixed(2)}%)
+                </span>
+            `;
+
+            // Initialize charts if not exists
+            if (!priceChart) {
+                const priceContainer = document.getElementById('price-chart');
+                priceChart = LightweightCharts.createChart(priceContainer, {
+                    layout: { background: { color: '#131722' }, textColor: '#d1d4dc' },
+                    grid: { vertLines: { color: '#2B2B43' }, horzLines: { color: '#2B2B43' } },
+                    crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+                    timeScale: { borderColor: '#485c7b', timeVisible: true },
+                    rightPriceScale: { borderColor: '#485c7b' },
+                    width: priceContainer.clientWidth,
+                    height: 400
+                });
+
+                const volumeContainer = document.getElementById('volume-chart');
+                volumeChart = LightweightCharts.createChart(volumeContainer, {
+                    layout: { background: { color: '#131722' }, textColor: '#d1d4dc' },
+                    grid: { vertLines: { color: '#2B2B43' }, horzLines: { color: '#2B2B43' } },
+                    timeScale: { borderColor: '#485c7b', timeVisible: true, visible: false },
+                    rightPriceScale: { borderColor: '#485c7b' },
+                    width: volumeContainer.clientWidth,
+                    height: 120
+                });
+
+                // Sync time scales
+                priceChart.timeScale().subscribeVisibleTimeRangeChange(() => {
+                    const timeRange = priceChart.timeScale().getVisibleRange();
+                    volumeChart.timeScale().setVisibleRange(timeRange);
+                });
+
+                volumeChart.timeScale().subscribeVisibleTimeRangeChange(() => {
+                    const timeRange = volumeChart.timeScale().getVisibleRange();
+                    priceChart.timeScale().setVisibleRange(timeRange);
+                });
+
+                // Handle window resize
+                window.addEventListener('resize', () => {
+                    const priceWidth = document.getElementById('price-chart').clientWidth;
+                    const volumeWidth = document.getElementById('volume-chart').clientWidth;
+                    priceChart.applyOptions({ width: priceWidth });
+                    volumeChart.applyOptions({ width: volumeWidth });
+                });
+            }
+
+            // Clear existing series
+            if (candlestickSeries) {
+                priceChart.removeSeries(candlestickSeries);
+            }
+            if (volumeSeries) {
+                volumeChart.removeSeries(volumeSeries);
+            }
+
+            // Add candlestick series (Lightweight Charts v5 API)
+            candlestickSeries = priceChart.addSeries(LightweightCharts.CandlestickSeries, {
+                upColor: '#26a69a',
+                downColor: '#ef5350',
+                borderVisible: false,
+                wickUpColor: '#26a69a',
+                wickDownColor: '#ef5350',
+                priceFormat: { type: 'price', precision: 2, minMove: 0.01 }
+            });
+
+            // Add volume series (Lightweight Charts v5 API)
+            volumeSeries = volumeChart.addSeries(LightweightCharts.HistogramSeries, {
+                color: '#26a69a',
+                priceFormat: { type: 'volume' },
+                priceScaleId: ''
+            });
+
+            // Set data
+            candlestickSeries.setData(data.data.map(d => ({
+                time: d.time,
+                open: d.open,
+                high: d.high,
+                low: d.low,
+                close: d.close
+            })));
+
+            volumeSeries.setData(data.data.map(d => ({
+                time: d.time,
+                value: d.volume,
+                color: d.close >= d.open ? '#26a69a80' : '#ef535080'
+            })));
+
+            // Fit content
+            priceChart.timeScale().fitContent();
+            volumeChart.timeScale().fitContent();
+
+            // Add custom tooltip
+            addChartTooltip(data);
+
+            // Show chart container
+            document.getElementById('chart-container').style.display = 'block';
+        }
+
+        function addChartTooltip(chartData) {
+            // Remove existing tooltip if any
+            const existingTooltip = document.getElementById('chart-tooltip');
+            if (existingTooltip) existingTooltip.remove();
+
+            const tooltip = document.createElement('div');
+            tooltip.id = 'chart-tooltip';
+            tooltip.style.cssText = `
+                position: absolute;
+                display: none;
+                padding: 10px;
+                background: rgba(0, 0, 0, 0.9);
+                color: white;
+                border-radius: 6px;
+                font-size: 12px;
+                pointer-events: none;
+                z-index: 1000;
+                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+                border: 1px solid #2d3748;
+            `;
+            document.getElementById('chart-container').appendChild(tooltip);
+
+            priceChart.subscribeCrosshairMove((param) => {
+                if (!param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
+                    tooltip.style.display = 'none';
+                    return;
+                }
+
+                const candleData = param.seriesData.get(candlestickSeries);
+                const volumeData = param.seriesData.get(volumeSeries);
+
+                if (candleData && volumeData) {
+                    const change = candleData.close - candleData.open;
+                    const changePercent = (change / candleData.open * 100);
+                    const changeSymbol = change >= 0 ? '+' : '';
+                    const changeColor = change >= 0 ? '#26a69a' : '#ef5350';
+
+                    tooltip.innerHTML = `
+                        <div style="font-weight: bold; margin-bottom: 6px; color: #ffffff; font-size: 13px;">${param.time}</div>
+                        <div style="margin-bottom: 2px;"><span style="color: #94a3b8;">O:</span> ₹${candleData.open.toFixed(2)}</div>
+                        <div style="margin-bottom: 2px;"><span style="color: #94a3b8;">H:</span> ₹${candleData.high.toFixed(2)}</div>
+                        <div style="margin-bottom: 2px;"><span style="color: #94a3b8;">L:</span> ₹${candleData.low.toFixed(2)}</div>
+                        <div style="margin-bottom: 4px;"><span style="color: #94a3b8;">C:</span> ₹${candleData.close.toFixed(2)}</div>
+                        <div style="margin-bottom: 4px; padding-top: 4px; border-top: 1px solid #2d3748;"><span style="color: #94a3b8;">Vol:</span> ${volumeData.value.toLocaleString()}</div>
+                        <div style="color: ${changeColor}; font-weight: 600;">${changeSymbol}₹${Math.abs(change).toFixed(2)} (${changeSymbol}${changePercent.toFixed(2)}%)</div>
+                    `;
+
+                    const chartContainer = document.getElementById('chart-container');
+                    const containerRect = chartContainer.getBoundingClientRect();
+
+                    tooltip.style.left = Math.min(param.point.x + 10, containerRect.width - 180) + 'px';
+                    tooltip.style.top = Math.max(param.point.y + 10, 10) + 'px';
+                    tooltip.style.display = 'block';
+                }
+            });
+        }
+
+        // Period selector event listeners
+        document.addEventListener('DOMContentLoaded', function () {
+            document.querySelectorAll('.period-btn').forEach(btn => {
+                btn.addEventListener('click', function () {
+                    document.querySelectorAll('.period-btn').forEach(b => b.classList.remove('active'));
+                    this.classList.add('active');
+                    loadChart();
+                });
+            });
+        });
     </script>
 </body>
 

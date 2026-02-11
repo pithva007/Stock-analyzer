@@ -1732,6 +1732,120 @@ async def get_market_regime(index: str = "^NSEI"):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+@app.get("/api/chart/ohlcv/{ticker}")
+async def get_chart_ohlcv_data(ticker: str, period: str = "1y"):
+    """
+    Get OHLCV (Open, High, Low, Close, Volume) data for charting
+    
+    Args:
+        ticker: Stock symbol (e.g., RELIANCE, TCS)
+        period: Time period (1mo, 3mo, 6mo, 1y, 2y, 3y, 5y, 10y, max)
+    
+    Returns:
+        JSON with formatted OHLCV data for chart rendering
+    """
+    try:
+        # Normalize ticker - add .NS if not present
+        ticker = ticker.strip().upper()
+        if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
+            ticker += '.NS'
+        
+        logger.info(f"Chart data request: {ticker}, period: {period}")
+        
+        # Validate period
+        valid_periods = ['1mo', '3mo', '6mo', '1y', '2y', '3y', '5y', '10y', 'max']
+        if period not in valid_periods:
+            period = '1y'
+        
+        # Fetch data with retry logic
+        stock, hist = fetch_stock_data(ticker)
+        
+        if stock is None or hist is None or len(hist) < 5:
+            return JSONResponse({
+                "error": f"Unable to fetch data for {ticker}. Please check the symbol.",
+                "ticker": ticker
+            }, status_code=404)
+        
+        # Filter by period
+        if period != 'max':
+            # Calculate start date based on period (timezone-aware for comparison with hist index)
+            end_date = datetime.now()
+            if period == '1mo':
+                start_date = end_date - timedelta(days=30)
+            elif period == '3mo':
+                start_date = end_date - timedelta(days=90)
+            elif period == '6mo':
+                start_date = end_date - timedelta(days=180)
+            elif period == '1y':
+                start_date = end_date - timedelta(days=365)
+            elif period == '2y':
+                start_date = end_date - timedelta(days=730)
+            elif period == '3y':
+                start_date = end_date - timedelta(days=1095)
+            elif period == '5y':
+                start_date = end_date - timedelta(days=1825)
+            else:  # 10y
+                start_date = end_date - timedelta(days=3650)
+            
+            # Make start_date timezone-aware if hist.index is timezone-aware
+            if hist.index.tz is not None:
+                import pytz
+                start_date = start_date.replace(tzinfo=pytz.UTC).astimezone(hist.index.tz)
+            
+            hist = hist[hist.index >= start_date]
+        
+        if len(hist) < 5:
+            return JSONResponse({
+                "error": f"Insufficient data for period {period}",
+                "ticker": ticker
+            }, status_code=404)
+        
+        # Get current and previous close
+        current_price = float(hist['Close'].iloc[-1])
+        prev_close = float(hist['Close'].iloc[-2]) if len(hist) > 1 else current_price
+        change_percent = ((current_price - prev_close) / prev_close * 100) if prev_close != 0 else 0
+        
+        # Format data for Lightweight Charts
+        chart_data = []
+        for date, row in hist.iterrows():
+            chart_data.append({
+                "time": date.strftime('%Y-%m-%d'),
+                "open": round(float(row['Open']), 2),
+                "high": round(float(row['High']), 2),
+                "low": round(float(row['Low']), 2),
+                "close": round(float(row['Close']), 2),
+                "volume": int(row['Volume'])
+            })
+        
+        # Get stock info for additional metadata
+        info = stock.info if hasattr(stock, 'info') and stock.info else {}
+        stock_name = info.get('shortName') or info.get('longName') or ticker.replace('.NS', '').replace('.BO', '')
+        
+        response_data = {
+            "ticker": ticker,
+            "name": stock_name,
+            "data": chart_data,
+            "current_price": round(current_price, 2),
+            "prev_close": round(prev_close, 2),
+            "change": round(current_price - prev_close, 2),
+            "change_percent": round(change_percent, 2),
+            "period": period,
+            "data_points": len(chart_data),
+            "start_date": chart_data[0]['time'] if chart_data else None,
+            "end_date": chart_data[-1]['time'] if chart_data else None
+        }
+        
+        return JSONResponse(response_data)
+        
+    except Exception as e:
+        logger.error(f"Chart data error for {ticker}: {e}", exc_info=True)
+        return JSONResponse({
+            "error": str(e),
+            "ticker": ticker
+        }, status_code=500)
+
+
+
 @app.post("/api/backtest/strategy")
 async def backtest_strategy(request: BacktestRequest):
     """
