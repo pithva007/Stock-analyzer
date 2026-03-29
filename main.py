@@ -17,7 +17,7 @@ import matplotlib
 matplotlib.use('Agg') # Essential for running on a server/background
 import matplotlib.pyplot as plt
 
-from fastapi import FastAPI, Request, File, UploadFile, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, File, UploadFile, HTTPException, WebSocket, WebSocketDisconnect, Depends
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
@@ -28,6 +28,14 @@ import asyncio
 from nltk.sentiment.vader import SentimentIntensityAnalyzer
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, r2_score
+
+# Import configuration and authentication
+from config import settings
+from auth.routes import router as auth_router
+from auth.security import get_current_user
+from auth.models import User as AuthUser
+from auth.rate_limiter import limiter, rate_limit_exceeded_handler, GENERAL_RATE_LIMIT, ML_RATE_LIMIT, CHATBOT_RATE_LIMIT
+from slowapi.errors import RateLimitExceeded
 
 # Import analytics modules
 from analytics.trading_signals import TradingSignalEngine
@@ -51,8 +59,14 @@ from schemas import (
 # Import chatbot modules
 from chatbot.orchestrator import ChatOrchestrator
 
+# Import Indian market routers
+from routers.indices_router import router as indices_router
+
 # --- LOGGING SETUP ---
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=getattr(logging, settings.LOG_LEVEL),
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
 logger = logging.getLogger(__name__)
 
 # --- CONFIG ---
@@ -116,8 +130,18 @@ except Exception as e:
     XGBOOST_AVAILABLE = False
     logger.warning(f"⚠️ XGBoost Error ({e}). Falling back to Random Forest.")
 
-app = FastAPI(title="Zenith Pro AI", description="High-Performance Financial Dashboard")
+app = FastAPI(
+    title="Zenith Pro AI", 
+    description="High-Performance Financial Dashboard with AI-Powered Analytics",
+    version="2.0.0",
+    docs_url="/api/docs",
+    redoc_url="/api/redoc"
+)
 templates = Jinja2Templates(directory="templates")
+
+# --- RATE LIMITING SETUP ---
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
 # --- CHATBOT INITIALIZATION (will be initialized after analytics engines) ---
 chatbot_orchestrator = None
@@ -125,11 +149,17 @@ chatbot_orchestrator = None
 # --- CORS SETUP ---
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=settings.ALLOWED_ORIGINS if settings.ENVIRONMENT == "production" else ["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# --- INCLUDE AUTHENTICATION ROUTES ---
+app.include_router(auth_router)
+
+# --- INCLUDE INDIAN MARKET ROUTES ---
+app.include_router(indices_router, prefix="/api/v1")
 
 # --- MOUNT STATIC FILES (for chatbot.js and other assets) ---
 app.mount("/templates", StaticFiles(directory="templates"), name="templates")
@@ -1027,11 +1057,45 @@ def run_analysis_logic(ticker: str, buy_price: float):
 
 # --- ROUTES ---
 
+# Middleware to add disclaimer header to all responses
+@app.middleware("http")
+async def add_disclaimer_header(request: Request, call_next):
+    """Add financial disclaimer to response headers"""
+    response = await call_next(request)
+    response.headers["X-Financial-Disclaimer"] = (
+        "For educational purposes only. Not financial advice. See /disclaimer for full terms."
+    )
+    return response
+
 @app.get("/", response_class=HTMLResponse)
+@limiter.limit(GENERAL_RATE_LIMIT)
 async def index(request: Request):
     return templates.TemplateResponse("index.html", {"request": request})
 
+@app.get("/disclaimer")
+@limiter.limit(GENERAL_RATE_LIMIT)
+async def get_disclaimer(request: Request):
+    """
+    Financial Disclaimer Endpoint
+    
+    Returns important legal and financial disclaimers for using this platform.
+    """
+    return {
+        "disclaimer": settings.FINANCIAL_DISCLAIMER,
+        "last_updated": "2026-03-18",
+        "version": "1.0",
+        "key_points": [
+            "This platform provides general financial information for educational purposes only",
+            "Content is not intended as financial, investment, tax, or legal advice",
+            "Past performance does not guarantee future results",
+            "All investments carry risk, including potential loss of principal",
+            "Users should consult qualified financial advisors before making investment decisions",
+            "Platform providers are not liable for any financial losses"
+        ]
+    }
+
 @app.get("/analytics", response_class=HTMLResponse)
+@limiter.limit(GENERAL_RATE_LIMIT)
 async def analytics_hub(request: Request):
     """Analytics Hub - All advanced features in one place"""
     return templates.TemplateResponse("analytics.html", {"request": request})
@@ -1046,8 +1110,18 @@ class ChatRequest(BaseModel):
 
 # --- CHATBOT API ENDPOINTS ---
 @app.post("/api/chat/advisor")
-async def chat_advisor(request: ChatRequest):
-    """Live Market Guidance Chatbot - Main endpoint"""
+@limiter.limit(CHATBOT_RATE_LIMIT)
+async def chat_advisor(
+    request: Request,
+    chat_request: ChatRequest,
+    current_user: AuthUser = Depends(get_current_user)
+):
+    """
+    AI Financial Advisor Chatbot (Protected)
+    
+    Requires: Bearer token in Authorization header
+    Rate limit: 10 requests/minute
+    """
     global chatbot_orchestrator
     
     try:
@@ -1363,17 +1437,25 @@ def health_check():
 # =============================================================================
 
 @app.post("/api/optimize/portfolio")
-async def optimize_portfolio(request: PortfolioOptimizationRequest):
+@limiter.limit(GENERAL_RATE_LIMIT)
+async def optimize_portfolio(
+    request_data: PortfolioOptimizationRequest,
+    request: Request,
+    current_user: AuthUser = Depends(get_current_user)
+):
     """
-    Portfolio Optimization using Modern Portfolio Theory
+    Portfolio Optimization using Modern Portfolio Theory (Protected)
     Returns optimal allocation weights for maximum Sharpe ratio or minimum volatility
+    
+    Requires: Bearer token in Authorization header
+    Rate limit: 60 requests/minute
     """
     try:
-        logger.info(f"Portfolio optimization request: {request.tickers}")
+        logger.info(f"Portfolio optimization request: {request_data.tickers} by user {current_user.email}")
         
         # Normalize tickers - auto-add .NS if not present
         normalized_tickers = []
-        for ticker in request.tickers:
+        for ticker in request_data.tickers:
             ticker = ticker.strip().upper()
             if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
                 ticker += '.NS'
@@ -1413,11 +1495,11 @@ async def optimize_portfolio(request: PortfolioOptimizationRequest):
         optimizer = PortfolioOptimizer(prices_dict, risk_free_rate=0.06)
         
         # Generate comprehensive optimization report
-        report = optimizer.generate_optimization_report(capital=request.capital)
+        report = optimizer.generate_optimization_report(capital=request_data.capital)
         
         # Add risk tolerance specific recommendation
         try:
-            risk_recommendation = optimizer.optimize_by_risk_tolerance(request.risk_tolerance)
+            risk_recommendation = optimizer.optimize_by_risk_tolerance(request_data.risk_tolerance)
             report['risk_based_allocation'] = risk_recommendation
         except Exception as e:
             logger.warning(f"Risk-based allocation failed: {e}")
@@ -1467,19 +1549,27 @@ async def optimize_portfolio(request: PortfolioOptimizationRequest):
 
 
 @app.post("/api/compare/stocks")
-async def compare_stocks(request: StockComparisonRequest):
+@limiter.limit(GENERAL_RATE_LIMIT)
+async def compare_stocks(
+    request_data: StockComparisonRequest,
+    request: Request,
+    current_user: AuthUser = Depends(get_current_user)
+):
     """
-    Compare 2-4 stocks across fundamentals, growth, risk, and predictions
+    Compare 2-4 stocks across fundamentals, growth, risk, and predictions (Protected)
+    
+    Requires: Bearer token in Authorization header
+    Rate limit: 60 requests/minute
     """
     try:
-        logger.info(f"Stock comparison request: {request.tickers}")
+        logger.info(f"Stock comparison request: {request_data.tickers}")
         
-        if len(request.tickers) < 2 or len(request.tickers) > 4:
+        if len(request_data.tickers) < 2 or len(request_data.tickers) > 4:
             raise HTTPException(status_code=400, detail="Please provide 2-4 stock symbols")
         
         # Normalize tickers - auto-add .NS if not present
         normalized_tickers = []
-        for ticker in request.tickers:
+        for ticker in request_data.tickers:
             ticker = ticker.strip().upper()
             if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
                 ticker += '.NS'
@@ -1582,13 +1672,13 @@ async def plan_goal(request: GoalPlanningRequest):
     Returns recommended asset allocation based on horizon and risk tolerance
     """
     try:
-        logger.info(f"Goal planning request: {request.horizon}, {request.risk_tolerance}")
+        logger.info(f"Goal planning request: {request.horizon}, {request_data.risk_tolerance}")
         
         # Create goal planner
         planner = GoalPlanner(
-            capital=request.capital,
+            capital=request_data.capital,
             investment_horizon=request.horizon,
-            risk_tolerance=request.risk_tolerance
+            risk_tolerance=request_data.risk_tolerance
         )
         
         # Get allocation
@@ -1847,15 +1937,23 @@ async def get_chart_ohlcv_data(ticker: str, period: str = "1y"):
 
 
 @app.post("/api/backtest/strategy")
-async def backtest_strategy(request: BacktestRequest):
+@limiter.limit(ML_RATE_LIMIT)
+async def backtest_strategy(
+    request_data: BacktestRequest,
+    request: Request,
+    current_user: AuthUser = Depends(get_current_user)
+):
     """
-    Backtest a trading strategy on historical data
+    Backtest a trading strategy on historical data (Protected)
+    
+    Requires: Bearer token in Authorization header
+    Rate limit: 10 requests/minute (resource-intensive operation)
     """
     try:
-        logger.info(f"Backtest request: {request.strategy} on {request.ticker}")
+        logger.info(f"Backtest request: {request_data.strategy} on {request_data.ticker}")
         
         # Normalize ticker - auto-add .NS if not present
-        ticker = request.ticker.strip().upper()
+        ticker = request_data.ticker.strip().upper()
         if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
             ticker += '.NS'
         
@@ -1863,8 +1961,8 @@ async def backtest_strategy(request: BacktestRequest):
         stock = yf.Ticker(ticker)
         
         # Determine period based on dates or use default
-        if request.start_date and request.end_date:
-            hist = stock.history(start=request.start_date, end=request.end_date)
+        if request_data.start_date and request_data.end_date:
+            hist = stock.history(start=request_data.start_date, end=request_data.end_date)
         else:
             hist = stock.history(period="2y")  # Default 2 years
         
@@ -1876,11 +1974,11 @@ async def backtest_strategy(request: BacktestRequest):
         
         # Run backtest
         results = engine.generate_backtest_report(
-            strategy=request.strategy,
+            strategy=request_data.strategy,
             params=request.params or {}
         )
         
-        results['ticker'] = request.ticker
+        results['ticker'] = request_data.ticker
         
         # Convert Timestamps to strings for JSON serialization
         if 'equity_curve' in results:
@@ -2277,14 +2375,23 @@ except Exception as e:
 
 
 @app.post("/api/ml/predict")
-async def ml_predict_endpoint(ticker: str, model: Optional[str] = None):
+@limiter.limit(ML_RATE_LIMIT)
+async def ml_predict_endpoint(
+    ticker: str,
+    request: Request,
+    model: Optional[str] = None,
+    current_user: AuthUser = Depends(get_current_user)
+):
     """
-    Advanced ML prediction endpoint using TFT, LSTM, and XGBoost models.
+    Advanced ML prediction endpoint using TFT, LSTM, and XGBoost models (Protected)
     
     Args:
         ticker: Stock ticker symbol (auto-adds .NS if needed)
         model: Optional specific model to use ('xgboost_price_only', 'lstm', etc.)
                If None, returns ensemble prediction from all models
+    
+    Requires: Bearer token in Authorization header
+    Rate limit: 10 requests/minute
     
     Returns:
         JSON with predictions, confidence scores, and interpretability data
