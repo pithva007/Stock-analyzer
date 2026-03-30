@@ -78,6 +78,7 @@ temp/
 *.xls
 *.pdf
 !requirements.txt
+/Data/
 
 # OS
 Thumbs.db
