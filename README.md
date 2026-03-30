@@ -4,7 +4,7 @@
 
 ```bash
 # Start the server
-cd /Users/khushpithva/Documents/Stock1
+cd /Users/khushpithva/Documents/Stock-analyzer
 python3 main.py
 ```
 
