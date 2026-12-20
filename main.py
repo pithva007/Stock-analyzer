@@ -1286,11 +1286,30 @@ def run_analysis_logic(ticker: str, buy_price: float):
             logger.warning(f"Failed to prepare history data: {e}")
             history_data = []
 
+        # Optional non-breaking integration of trained ml_prediction checkpoints
+        ml_module_prediction = {"status": "unavailable", "predictions": {}}
+        if ML_PREDICTION_AVAILABLE:
+            try:
+                predictor = get_predictor()
+                if predictor.models:
+                    ml_module_prediction = predictor.predict_from_price_df(
+                        ticker=ticker,
+                        price_df=hist,
+                        news_data=news if sentiment_summary and sentiment_summary.get("status") == "ok" else None,
+                        news_status=sentiment_summary.get("status", "unavailable") if sentiment_summary else "unavailable",
+                    )
+                else:
+                    ml_module_prediction = {"status": "no_models_loaded", "predictions": {}}
+            except Exception as exc:
+                logger.warning(f"ML module inference skipped for {ticker}: {exc}")
+                ml_module_prediction = {"status": "error", "error": str(exc), "predictions": {}}
+
         result = {
             "data_status": "ok",
             "ticker": ticker, "current_price": f"₹{curr_price:.2f}", "buy_price": f"₹{buy_price:.2f}",
             "pnl": f"{pnl:+.2f}%", "day_change": day_change,
             "verdict": verdict, "verdict_class": v_cls, "confidence": score,
+            "ml_module_prediction": ml_module_prediction,
             "predictions": {
                 "Target_7D": f"₹{pred_price_7d:.2f}",
                 "Return_7D": f"{upside_pct_7d:+.2f}%",
@@ -2869,7 +2888,7 @@ async def ml_predict_endpoint(
     try:
         # Normalize ticker
         ticker = ticker.strip().upper()
-        if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
+        if not ticker.startswith('^') and not ticker.endswith('.NS') and not ticker.endswith('.BO'):
             ticker += '.NS'
         
         # Get predictor instance
@@ -2878,10 +2897,16 @@ async def ml_predict_endpoint(
         # Generate prediction
         result = predictor.predict_single(ticker, model_name=model, use_cache=True)
         
+        if result.get('status') == 'no_models_loaded':
+            raise HTTPException(status_code=503, detail=result.get('error', 'No ML models loaded'))
+        if result.get('status') == 'model_not_found':
+            raise HTTPException(status_code=404, detail=result.get('error', 'Model not found'))
+        if result.get('status') == 'no_data':
+            raise HTTPException(status_code=503, detail=result.get('error', 'No market data available'))
         if 'error' in result:
             raise HTTPException(status_code=400, detail=result['error'])
         
-        return JSONResponse(result)
+        return JSONResponse(_sanitize_json_value(result))
     
     except HTTPException:
         raise

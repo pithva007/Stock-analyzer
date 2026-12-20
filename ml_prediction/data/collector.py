@@ -1,17 +1,18 @@
 """
 Data Collection Module
-Fetches OHLCV data and aligns with news/sentiment data from existing Stock1 infrastructure
+Fetches real OHLCV data, aligns past/same-day news sentiment safely (timezone-aware,
+no lookahead bias), and provides purged chronological train/val/test splitting.
 """
 
-import pandas as pd
-import numpy as np
-from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Tuple
+from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import numpy as np
+import pandas as pd
 import yfinance as yf
 
-# Import from parent Stock1 project
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
@@ -20,221 +21,155 @@ from ml_prediction.config import config
 logger = logging.getLogger(__name__)
 
 
+def _to_naive_utc(series_or_val):
+    dt = pd.to_datetime(series_or_val, utc=True, errors='coerce')
+    if isinstance(dt, pd.Series):
+        return dt.dt.tz_convert(None)
+    if pd.isna(dt):
+        return pd.NaT
+    return dt.tz_convert(None)
+
+
 class DataCollector:
-    """
-    Collects and aligns stock price data with news sentiment.
-    Integrates with existing Stock1 infrastructure.
-    """
-    
-    def __init__(self, ticker: str, start_date: Optional[str] = None, 
-                 end_date: Optional[str] = None):
-        """
-        Args:
-            ticker: Stock ticker symbol (e.g., 'RELIANCE.NS')
-            start_date: Start date (YYYY-MM-DD), defaults to config
-            end_date: End date (YYYY-MM-DD), defaults to config
-        """
+    """Collects real OHLCV price data and aligns news sentiment causally."""
+
+    def __init__(
+        self,
+        ticker: str,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+    ):
         self.ticker = ticker
         self.start_date = start_date or config.data.default_start_date
         self.end_date = end_date or config.data.default_end_date
-        
-        # Parse dates
         self.start_dt = pd.to_datetime(self.start_date)
         self.end_dt = pd.to_datetime(self.end_date)
-    
+
     def fetch_price_data(self) -> pd.DataFrame:
-        """
-        Fetch OHLCV price data using yfinance.
-        
-        Returns:
-            DataFrame with columns: Date, Open, High, Low, Close, Volume, Adj Close
-        """
+        """Fetch validated real OHLCV price data from yfinance."""
         logger.info(f"Fetching price data for {self.ticker} from {self.start_date} to {self.end_date}")
-        
         try:
-            # Use yfinance (same as main.py)
             stock = yf.Ticker(self.ticker)
             df = stock.history(
                 start=self.start_date,
                 end=self.end_date,
-                interval=config.data.frequency
+                interval=config.data.frequency,
             )
-            
-            if df.empty:
+            if df is None or df.empty:
                 logger.error(f"No data returned for {self.ticker}")
                 return pd.DataFrame()
-            
-            # Reset index to make Date a column
+
             df = df.reset_index()
-            
-            # Rename columns to standard format
-            column_mapping = {
-                'Date': 'Date',
-                'Open': 'Open',
-                'High': 'High',
-                'Low': 'Low',
-                'Close': 'Close',
-                'Volume': 'Volume'
-            }
-            
-            # Handle 'Adj Close' if it exists
-            if 'Adj Close' in df.columns:
-                column_mapping['Adj Close'] = 'Adj Close'
-            
-            df = df.rename(columns=column_mapping)
-            
-            # Ensure we have the required columns
+            if 'Datetime' in df.columns and 'Date' not in df.columns:
+                df = df.rename(columns={'Datetime': 'Date'})
+
             required_cols = ['Date', 'Open', 'High', 'Low', 'Close', 'Volume']
             missing_cols = set(required_cols) - set(df.columns)
             if missing_cols:
                 logger.error(f"Missing required columns: {missing_cols}")
                 return pd.DataFrame()
-            
-            # Sort by date
+
+            df = df[required_cols].copy()
+            df['Date'] = _to_naive_utc(df['Date'])
+            for col in ['Open', 'High', 'Low', 'Close', 'Volume']:
+                df[col] = pd.to_numeric(df[col], errors='coerce')
+            df = df.replace([np.inf, -np.inf], np.nan).dropna(subset=['Date', 'Open', 'High', 'Low', 'Close'])
+            df = df[(df['Close'] > 0) & (df['Open'] > 0) & (df['High'] > 0) & (df['Low'] > 0)]
+            df['Volume'] = df['Volume'].fillna(0.0).clip(lower=0.0)
             df = df.sort_values('Date').reset_index(drop=True)
-            
-            logger.info(f"Fetched {len(df)} rows of price data for {self.ticker}")
-            
-            return df[required_cols]
-        
+
+            logger.info(f"Fetched {len(df)} valid rows of price data for {self.ticker}")
+            return df
         except Exception as e:
             logger.error(f"Error fetching price data for {self.ticker}: {e}")
             return pd.DataFrame()
-    
-    def add_sentiment_features(self, price_df: pd.DataFrame, 
-                               news_data: Optional[List[Dict]] = None) -> pd.DataFrame:
+
+    def add_sentiment_features(
+        self,
+        price_df: pd.DataFrame,
+        news_data: Optional[List[Dict]] = None,
+    ) -> pd.DataFrame:
         """
-        Add sentiment features to price data.
-        
-        Args:
-            price_df: DataFrame with price data
-            news_data: Optional list of news items from Stock1's news fetcher
-                      Format: [{'title': str, 'date': datetime, 'sentiment_score': float}, ...]
-        
-        Returns:
-            DataFrame with sentiment features added
+        Align news sentiment strictly causally: for each trading day `trade_date`,
+        include only articles published in `(trade_date - 1 day, trade_date]`.
         """
         df = price_df.copy()
-        
-        if news_data is None or len(news_data) == 0:
-            # No news data, add placeholder sentiment features
-            logger.warning("No news data provided, using neutral sentiment")
+        df['Date'] = _to_naive_utc(df['Date'])
+
+        if not news_data:
             df['sentiment_score'] = 0.0
-            df['sentiment_positive'] = 0.5
-            df['sentiment_negative'] = 0.5
+            df['sentiment_positive'] = 0.0
+            df['sentiment_negative'] = 0.0
             df['news_count'] = 0
             return df
-        
-        # Convert news data to DataFrame
+
         news_df = pd.DataFrame(news_data)
-        
-        # Ensure date column exists and is datetime
-        if 'date' in news_df.columns:
-            news_df['date'] = pd.to_datetime(news_df['date'])
-        elif 'published_date' in news_df.columns:
-            news_df['date'] = pd.to_datetime(news_df['published_date'])
-        else:
-            logger.warning("News data has no date column, using neutral sentiment")
+        date_col = 'date' if 'date' in news_df.columns else ('published_date' if 'published_date' in news_df.columns else None)
+        if date_col is None:
+            logger.warning("News data has no date column; using zero sentiment coverage")
             df['sentiment_score'] = 0.0
-            df['sentiment_positive'] = 0.5
-            df['sentiment_negative'] = 0.5
+            df['sentiment_positive'] = 0.0
+            df['sentiment_negative'] = 0.0
             df['news_count'] = 0
             return df
-        
-        # Align news with trading days
-        df['Date'] = pd.to_datetime(df['Date'])
-        
-        # Aggregate sentiment per day
+
+        news_df['parsed_date'] = _to_naive_utc(news_df[date_col])
+        news_df = news_df.dropna(subset=['parsed_date'])
+
         sentiment_features = []
-        
-        for idx, row in df.iterrows():
-            trade_date = row['Date']
-            
-            # Get news from previous day close to current day close
-            # (to avoid lookahead bias)
-            prev_close = trade_date - timedelta(days=1)
-            
-            # Filter news within the window
-            day_news = news_df[
-                (news_df['date'] >= prev_close) & 
-                (news_df['date'] <= trade_date)
-            ]
-            
-            if len(day_news) == 0:
-                # No news for this day
+        for trade_date in df['Date']:
+            prev_cutoff = trade_date - timedelta(days=1)
+            day_news = news_df[(news_df['parsed_date'] > prev_cutoff) & (news_df['parsed_date'] <= trade_date)]
+
+            if day_news.empty:
                 sentiment_features.append({
                     'sentiment_score': 0.0,
-                    'sentiment_positive': 0.5,
-                    'sentiment_negative': 0.5,
-                    'news_count': 0
+                    'sentiment_positive': 0.0,
+                    'sentiment_negative': 0.0,
+                    'news_count': 0,
                 })
             else:
-                # Aggregate sentiment
-                if 'sentiment_score' in day_news.columns:
-                    avg_sentiment = day_news['sentiment_score'].mean()
-                else:
+                avg_sentiment = (
+                    float(pd.to_numeric(day_news['sentiment_score'], errors='coerce').mean())
+                    if 'sentiment_score' in day_news.columns
+                    else 0.0
+                )
+                if not np.isfinite(avg_sentiment):
                     avg_sentiment = 0.0
-                
-                # Count positive/negative news
+
                 if 'sentiment_label' in day_news.columns:
-                    positive_count = (day_news['sentiment_label'] == 'Positive').sum()
-                    negative_count = (day_news['sentiment_label'] == 'Negative').sum()
                     total_count = len(day_news)
-                    
-                    positive_ratio = positive_count / total_count if total_count > 0 else 0.5
-                    negative_ratio = negative_count / total_count if total_count > 0 else 0.5
+                    pos_ratio = float((day_news['sentiment_label'] == 'Positive').sum()) / total_count
+                    neg_ratio = float((day_news['sentiment_label'] == 'Negative').sum()) / total_count
                 else:
-                    positive_ratio = 0.5
-                    negative_ratio = 0.5
-                
+                    pos_ratio = 0.0
+                    neg_ratio = 0.0
+
                 sentiment_features.append({
                     'sentiment_score': avg_sentiment,
-                    'sentiment_positive': positive_ratio,
-                    'sentiment_negative': negative_ratio,
-                    'news_count': len(day_news)
+                    'sentiment_positive': pos_ratio,
+                    'sentiment_negative': neg_ratio,
+                    'news_count': int(len(day_news)),
                 })
-        
-        # Add sentiment features to DataFrame
-        sentiment_df = pd.DataFrame(sentiment_features)
-        df = pd.concat([df, sentiment_df], axis=1)
-        
-        logger.info(f"Added sentiment features: avg score = {df['sentiment_score'].mean():.3f}")
-        
-        return df
-    
+
+        sentiment_df = pd.DataFrame(sentiment_features, index=df.index)
+        return pd.concat([df, sentiment_df], axis=1)
+
     def save_to_parquet(self, df: pd.DataFrame, filename: Optional[str] = None):
-        """
-        Save DataFrame to Parquet format for efficient storage.
-        
-        Args:
-            df: DataFrame to save
-            filename: Optional custom filename (default: ticker_startdate_enddate.parquet)
-        """
         if filename is None:
             start_str = self.start_date.replace('-', '')
             end_str = self.end_date.replace('-', '')
             filename = f"{self.ticker.replace('.', '_')}_{start_str}_{end_str}.parquet"
-        
+
         filepath = config.data.storage_dir / filename
-        
         try:
             df.to_parquet(filepath, index=False)
             logger.info(f"Saved data to {filepath}")
         except Exception as e:
             logger.error(f"Error saving to Parquet: {e}")
-    
+
     def load_from_parquet(self, filename: str) -> pd.DataFrame:
-        """
-        Load DataFrame from Parquet file.
-        
-        Args:
-            filename: Name of the Parquet file
-        
-        Returns:
-            DataFrame loaded from file
-        """
         filepath = config.data.storage_dir / filename
-        
         try:
             df = pd.read_parquet(filepath)
             logger.info(f"Loaded {len(df)} rows from {filepath}")
@@ -242,71 +177,82 @@ class DataCollector:
         except Exception as e:
             logger.error(f"Error loading from Parquet: {e}")
             return pd.DataFrame()
-    
-    def collect_full_dataset(self, news_data: Optional[List[Dict]] = None,
-                            save: bool = True) -> pd.DataFrame:
-        """
-        Collect complete dataset: price + sentiment + features.
-        
-        Args:
-            news_data: Optional news data to integrate
-            save: Whether to save to Parquet
-        
-        Returns:
-            Complete DataFrame ready for ML models
-        """
+
+    def collect_full_dataset(
+        self,
+        news_data: Optional[List[Dict]] = None,
+        save: bool = True,
+        include_target: bool = True,
+    ) -> pd.DataFrame:
         from ml_prediction.data.features import FeatureEngineer
-        
-        # Step 1: Fetch price data
+
         price_df = self.fetch_price_data()
         if price_df.empty:
             return pd.DataFrame()
-        
-        # Step 2: Add sentiment features
+
         data_df = self.add_sentiment_features(price_df, news_data)
-        
-        # Step 3: Engineer features
         engineer = FeatureEngineer(config=config.data)
         data_df = engineer.create_features(data_df)
-        
-        # Step 4: Create target variable
-        data_df = engineer.create_target(data_df, horizon=config.model.prediction_horizon)
-        
-        # Step 5: Save if requested
+        if include_target:
+            data_df = engineer.create_target(data_df, horizon=config.model.prediction_horizon)
+
         if save:
             self.save_to_parquet(data_df)
-        
+
         logger.info(f"Collected full dataset: {len(data_df)} rows, {len(data_df.columns)} columns")
-        
         return data_df
 
 
-def get_train_val_test_split(df: pd.DataFrame, 
-                             train_ratio: float = 0.7,
-                             val_ratio: float = 0.15,
-                             test_ratio: float = 0.15) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+def get_purged_train_val_test_split(
+    df: pd.DataFrame,
+    purge_gap: int = 1,
+    train_ratio: float = 0.70,
+    val_ratio: float = 0.15,
+    test_ratio: float = 0.15,
+) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
     """
-    Split data into train/validation/test sets chronologically.
-    
-    Args:
-        df: DataFrame to split
-        train_ratio: Proportion for training
-        val_ratio: Proportion for validation
-        test_ratio: Proportion for testing
-    
-    Returns:
-        train_df, val_df, test_df
+    Split chronologically into train / validation / test sets with `purge_gap` rows
+    dropped between splits so overlapping forward targets cannot leak across boundaries.
     """
-    assert abs(train_ratio + val_ratio + test_ratio - 1.0) < 1e-6, "Ratios must sum to 1.0"
-    
+    if abs(train_ratio + val_ratio + test_ratio - 1.0) >= 1e-6:
+        raise ValueError("Ratios must sum to 1.0")
+    if purge_gap < 0:
+        raise ValueError("purge_gap must be non-negative")
+
     n = len(df)
-    train_end = int(n * train_ratio)
-    val_end = int(n * (train_ratio + val_ratio))
-    
+    usable = n - (2 * purge_gap)
+    if usable <= 0:
+        raise ValueError(f"Insufficient rows ({n}) for purge_gap={purge_gap}")
+
+    train_end = int(usable * train_ratio)
+    val_size = int(usable * val_ratio)
+    val_start = train_end + purge_gap
+    val_end = val_start + val_size
+    test_start = val_end + purge_gap
+
     train_df = df.iloc[:train_end].copy()
-    val_df = df.iloc[train_end:val_end].copy()
-    test_df = df.iloc[val_end:].copy()
-    
-    logger.info(f"Split data: train={len(train_df)}, val={len(val_df)}, test={len(test_df)}")
-    
+    val_df = df.iloc[val_start:val_end].copy()
+    test_df = df.iloc[test_start:].copy()
+
+    logger.info(
+        f"Purged split (gap={purge_gap}): train={len(train_df)}, val={len(val_df)}, test={len(test_df)}"
+    )
     return train_df, val_df, test_df
+
+
+def get_train_val_test_split(
+    df: pd.DataFrame,
+    train_ratio: float = 0.70,
+    val_ratio: float = 0.15,
+    test_ratio: float = 0.15,
+    purge_gap: Optional[int] = None,
+) -> Tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Backward-compatible wrapper using purged chronological split."""
+    gap = config.model.prediction_horizon if purge_gap is None else purge_gap
+    return get_purged_train_val_test_split(
+        df,
+        purge_gap=gap,
+        train_ratio=train_ratio,
+        val_ratio=val_ratio,
+        test_ratio=test_ratio,
+    )

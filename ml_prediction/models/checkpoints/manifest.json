@@ -1,0 +1,54 @@
+{
+  "updated_at": "2026-12-20T16:28:20.118501+00:00",
+  "models": {
+    "xgboost_price_only": {
+      "checkpoint": "xgboost_price_only.pkl",
+      "ticker": "RELIANCE.NS",
+      "model_version": "2.0.0",
+      "feature_mode": "price_only",
+      "feature_count": 29,
+      "news_status": "not_requested",
+      "news_coverage_pct": 0.0,
+      "metrics": {
+        "train_rmse": 0.012428,
+        "train_mae": 0.009047,
+        "train_r2": 0.0877,
+        "train_directional_accuracy": 0.6867,
+        "train_baseline_up_rate": 0.5151,
+        "train_samples": 664,
+        "val_rmse": 0.011446,
+        "val_mae": 0.00847,
+        "val_r2": 0.0078,
+        "val_directional_accuracy": 0.5054,
+        "val_baseline_up_rate": 0.4891,
+        "val_samples": 184,
+        "eval_rmse": 0.016281,
+        "eval_mae": 0.011248,
+        "eval_r2": -0.0173,
+        "eval_directional_accuracy": 0.4865,
+        "eval_baseline_up_rate": 0.4757,
+        "eval_samples": 185
+      }
+    },
+    "lstm": {
+      "checkpoint": "lstm_fusion.pt",
+      "ticker": "RELIANCE.NS",
+      "model_version": "2.0.0",
+      "feature_count": 29,
+      "sequence_length": 60,
+      "include_sentiment": false,
+      "news_status": "not_requested",
+      "news_coverage_pct": 0.0,
+      "epochs_trained": 10,
+      "best_epoch": 2,
+      "metrics": {
+        "eval_rmse": 0.016098,
+        "eval_mae": 0.010448,
+        "eval_r2": 0.0021,
+        "eval_directional_accuracy": 0.5,
+        "eval_baseline_up_rate": 0.5,
+        "eval_samples": 126
+      }
+    }
+  }
+}

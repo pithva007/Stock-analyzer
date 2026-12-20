@@ -173,15 +173,25 @@ class FinBERTEmbedder:
             logger.warning("sklearn not available, skipping PCA")
             return embeddings
         
-        # Fit PCA on first call, then reuse
+        # Fit PCA on first call, guarding when sample count < target_dim
         if self.pca is None:
-            logger.info(f"Fitting PCA to reduce from 768 to {self.target_dim} dimensions")
-            self.pca = PCA(n_components=self.target_dim, random_state=42)
+            n_components = min(self.target_dim, embeddings.shape[0], embeddings.shape[1])
+            if n_components < self.target_dim:
+                logger.warning(
+                    f"Only {embeddings.shape[0]} samples available; reducing PCA from {self.target_dim} to {n_components}"
+                )
+            logger.info(f"Fitting PCA to reduce from {embeddings.shape[1]} to {n_components} dimensions")
+            self.pca = PCA(n_components=n_components, random_state=42)
             reduced = self.pca.fit_transform(embeddings)
             logger.info(f"PCA explained variance: {self.pca.explained_variance_ratio_.sum():.3f}")
         else:
             reduced = self.pca.transform(embeddings)
-        
+
+        # Pad to target_dim if PCA was fitted with fewer components
+        if reduced.shape[1] < self.target_dim:
+            pad_width = self.target_dim - reduced.shape[1]
+            reduced = np.pad(reduced, ((0, 0), (0, pad_width)), mode='constant')
+
         return reduced
     
     def embed_headlines(self, headlines: List[str],
