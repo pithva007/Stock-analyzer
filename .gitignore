@@ -86,3 +86,7 @@ Thumbs.db
 
 # Ignore Documentation .md files
 *.md
+
+# Local AI tooling & archived legacy scripts
+.claude/
+/_archive/
