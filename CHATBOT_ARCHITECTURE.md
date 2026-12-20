@@ -203,6 +203,8 @@ flowchart LR
 
 ### POST `/api/chat/advisor`
 
+> **Auth & Rate Limit**: Requires a valid JWT Bearer token (`Authorization: Bearer <token>`, obtained from `POST /auth/login`) and is limited by `CHATBOT_RATE_LIMIT` (default `10/minute`).
+
 **Request:**
 ```json
 {
@@ -290,13 +292,15 @@ flowchart LR
 ## Appendix: File Structure
 
 ```
-Stock1/
+Stock-analyzer/
 ├── main.py                     # FastAPI app + chat endpoints
+├── auth/                       # JWT auth & rate limiting
 ├── chatbot/
 │   ├── __init__.py
 │   ├── orchestrator.py         # Main coordinator
 │   ├── intent_classifier.py    # Intent detection
 │   ├── query_router.py         # Analytics routing
+│   ├── decision_engine.py      # Decision intelligence engine
 │   ├── response_synthesizer.py # Decision synthesis
 │   └── nlg_generator.py        # NL response generation
 ├── analytics/

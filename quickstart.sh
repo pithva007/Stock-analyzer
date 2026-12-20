@@ -98,7 +98,7 @@ echo -e "   ${GREEN}uvicorn main:app --reload --host 0.0.0.0 --port 8000${NC}"
 echo ""
 echo "3. Test the API:"
 echo "   - API Docs: http://localhost:8000/api/docs"
-echo "   - Test endpoints using STEP1_TESTING_GUIDE.md"
+echo "   - Test endpoints using README.md"
 echo ""
 
 read -p "Would you like to start the server now? (y/N) " -n 1 -r

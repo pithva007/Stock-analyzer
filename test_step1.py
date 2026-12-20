@@ -134,7 +134,7 @@ def main():
         print("1. Create .env file: cp .env.example .env")
         print("2. Initialize database: python init_auth_db.py")
         print("3. Start server: uvicorn main:app --reload")
-        print("4. Test endpoints: see STEP1_TESTING_GUIDE.md")
+        print("4. Test endpoints: see README.md")
         
     except Exception as e:
         print(f"\n❌ Test failed with error: {e}")

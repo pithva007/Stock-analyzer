@@ -1,6 +1,6 @@
 # ML Prediction Module
 
-Advanced multimodal stock prediction system for Stock1, integrating FinBERT embeddings, LSTM fusion models, XGBoost baselines, and Temporal Fusion Transformers.
+Advanced multimodal stock prediction system for Stock Analyzer, integrating FinBERT embeddings, LSTM fusion models, XGBoost baselines, and Temporal Fusion Transformers.
 
 ## 🎯 Features
 
@@ -16,17 +16,25 @@ Advanced multimodal stock prediction system for Stock1, integrating FinBERT embe
 
 ```
 ml_prediction/
+├── backtest/              # Backtesting engine
+│   └── engine.py          # Transaction costs, slippage, position sizing
 ├── config.py              # Centralized configuration
 ├── data/                  # Data collection & processing
 │   ├── collector.py       # OHLCV + news data fetching
 │   └── features.py        # Feature engineering (technicals, returns, etc.)
+├── features/              # Additional feature modules
+│   ├── microstructure.py  # Intraday liquidity / order-flow features
+│   └── sentiment_decay.py # Time-decayed FinBERT sentiment features
 ├── models/                # ML model implementations
 │   ├── baseline.py        # XGBoost baseline (3 feature modes)
-│    └── lstm_fusion.py     # LSTM with multimodal fusion
+│   └── lstm_fusion.py     # LSTM with multimodal fusion
 ├── nlp/                   # NLP and text processing
 │   └── finbert.py         # FinBERT embeddings & aggregation
 ├── serving/               # Model serving
 │   └── predictor.py       # Unified prediction service with caching
+├── targets/               # Target engineering
+│   └── multi_horizon.py   # 3d/5d/10d & risk-adjusted targets
+├── tests/                 # Test package (no test files added yet)
 ├── training/              # Training scripts
 │   └── train_example.py   # Example training pipeline
 └── requirements.txt       # Dependencies
@@ -37,7 +45,7 @@ ml_prediction/
 ### 1. Install Dependencies
 
 ```bash
-cd /Users/khushpithva/Documents/Stock1
+cd /Users/khushpithva/Documents/Projects/Stock-analyzer
 pip install -r ml_prediction/requirements.txt
 ```
 
@@ -66,7 +74,7 @@ python ml_prediction/training/train_example.py --ticker TCS.NS --model lstm
 **What happens:**
 1. Fetches 3+ years of OHLCV data from yfinance
 2. Engineers 40+ technical features (MA, RSI, MACD, BB, ATR, etc.)
-3. Aligns news sentiment (using existing Stock1 sentiment analyzer)
+3. Aligns news sentiment (using existing sentiment analyzer)
 4. Trains XGBoost with 3 feature modes: price-only → price+VADER → price+FinBERT
 5. Trains LSTM on 60-day sequences
 6. Evaluates on test set (chronological split)
@@ -74,7 +82,7 @@ python ml_prediction/training/train_example.py --ticker TCS.NS --model lstm
 
 ### 3. Use API Endpoints
 
-Start the Stock1 server:
+Start the Stock Analyzer server:
 
 ```bash
 python -m uvicorn main:app --reload
@@ -254,17 +262,16 @@ config.serving.ensemble_weights = {
 ## 🧪 Testing
 
 ```bash
-# Run all tests
+# No test files exist in ml_prediction/tests/ yet (package contains only __init__.py).
+# Once tests are added:
 pytest ml_prediction/tests/
-
-# Specific tests
-pytest ml_prediction/tests/test_data.py -v
-pytest ml_prediction/tests/test_models.py -v
 ```
 
-## 🔄 Integration with Existing Stock1
+> Note: `ml_prediction/models/checkpoints/` is currently empty; run `train_example.py` first before calling `/api/ml/predict`.
 
-**Non-Breaking Design**: This module is **completely isolated** and does NOT modify existing Stock1 code.
+## 🔄 Integration with Existing App
+
+**Non-Breaking Design**: This module is **completely isolated** and does NOT modify core analytics code.
 
 **Integration points:**
 1. ✅ Uses existing `yfinance` data fetching from `main.py`
@@ -293,10 +300,10 @@ pytest ml_prediction/tests/test_models.py -v
 - [x] FinBERT integration
 - [x] API endpoints
 - [ ] Temporal Fusion Transformer (TFT)
-- [ ] Backtesting engine
+- [x] Backtesting engine module (`backtest/engine.py`)
 - [ ] SHAP interpretability
 - [ ] Frontend UI components
-- [ ] Multi-horizon predictions
+- [x] Multi-horizon target module (`targets/multi_horizon.py`)
 - [ ] Ensemble with uncertainty (quantile predictions)
 
 ## 📚 References
@@ -346,10 +353,10 @@ pip install transformers torch
 ## 📞 Support
 
 For issues or questions:
-1. Check existing Stock1 documentation
+1. Check the root [README.md](../README.md)
 2. Review `ml_prediction/config.py` for settings
 3. Enable debug logging: `logging.basicConfig(level=logging.DEBUG)`
 
 ---
 
-**Built with ❤️ to enhance Stock1's prediction capabilities while maintaining code integrity**
+**Built to enhance prediction capabilities while maintaining code integrity**
