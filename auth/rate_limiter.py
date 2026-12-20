@@ -18,6 +18,7 @@ limiter = Limiter(key_func=get_remote_address)
 
 # Rate limit configurations
 GENERAL_RATE_LIMIT = os.getenv("GENERAL_RATE_LIMIT", "60/minute")
+AUTH_RATE_LIMIT = os.getenv("AUTH_RATE_LIMIT", "10/minute")
 ML_RATE_LIMIT = os.getenv("ML_RATE_LIMIT", "10/minute")
 CHATBOT_RATE_LIMIT = os.getenv("CHATBOT_RATE_LIMIT", "10/minute")
 

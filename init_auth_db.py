@@ -13,12 +13,8 @@ logger = logging.getLogger(__name__)
 def main():
     """Initialize database tables"""
     try:
-        # Import all models to register them
-        import models
-        import auth.models
-        
         logger.info("Creating all database tables...")
-        Base.metadata.create_all(bind=engine)
+        init_db()
         
         # Verify tables were created
         inspector = inspect(engine)

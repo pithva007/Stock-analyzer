@@ -36,57 +36,57 @@ def test_jwt_tokens():
 def test_ticker_validation():
     """Test ticker format validation"""
     print("\n📊 Testing Ticker Validation...")
-    
-    # Valid tickers
-    valid_tickers = ["AAPL", "MSFT", "RELIANCE.NS", "TCS.BO", "GOOGL"]
+    failures = []
+
+    # Valid tickers (US and Indian NSE/BSE including &, -, digits, up to 20 chars)
+    valid_tickers = ["AAPL", "MSFT", "RELIANCE.NS", "TCS.BO", "GOOGL", "M&M.NS", "BAJAJ-AUTO.NS", "3MINDIA.NS"]
     for ticker in valid_tickers:
         try:
             TickerValidator(ticker=ticker)
             print(f"✅ Valid ticker accepted: {ticker}")
         except ValidationError as e:
+            failures.append(f"Valid ticker rejected: {ticker} ({e})")
             print(f"❌ Valid ticker rejected: {ticker}")
-            print(f"   Error: {e}")
-    
+
     # Invalid tickers
-    invalid_tickers = ["123", "TOOLONG123", "invalid ticker", "ABC.TOOLONG"]
+    invalid_tickers = ["123", "A" * 21, "invalid ticker", "ABC.TOOLONG", ""]
     for ticker in invalid_tickers:
         try:
             TickerValidator(ticker=ticker)
-            print(f"❌ Invalid ticker accepted: {ticker}")
+            failures.append(f"Invalid ticker accepted: {ticker!r}")
+            print(f"❌ Invalid ticker accepted: {ticker!r}")
         except ValidationError:
-            print(f"✅ Invalid ticker rejected: {ticker}")
+            print(f"✅ Invalid ticker rejected: {ticker!r}")
+
+    assert not failures, "; ".join(failures)
+
 
 def test_date_validation():
     """Test date range validation"""
     print("\n📅 Testing Date Range Validation...")
-    
+
     # Valid date range
-    try:
-        start = date.today() - timedelta(days=30)
-        end = date.today()
-        DateRangeValidator(start_date=start, end_date=end)
-        print(f"✅ Valid date range accepted: {start} to {end}")
-    except ValidationError as e:
-        print(f"❌ Valid date range rejected")
-        print(f"   Error: {e}")
-    
+    start = date.today() - timedelta(days=30)
+    end = date.today()
+    DateRangeValidator(start_date=start, end_date=end)
+    print(f"✅ Valid date range accepted: {start} to {end}")
+
     # Invalid date range (end before start)
     try:
-        start = date.today()
-        end = date.today() - timedelta(days=30)
-        DateRangeValidator(start_date=start, end_date=end)
-        print(f"❌ Invalid date range accepted: {start} to {end}")
+        DateRangeValidator(start_date=date.today(), end_date=date.today() - timedelta(days=30))
+        raise AssertionError("Invalid date range accepted (end before start)")
     except ValidationError:
-        print(f"✅ Invalid date range rejected (end before start)")
+        print("✅ Invalid date range rejected (end before start)")
+
 
 def test_imports():
     """Test that all required modules can be imported"""
     print("\n📦 Testing Module Imports...")
-    
+
     modules_to_test = [
         "fastapi",
         "jose",
-        "passlib",
+        "bcrypt",
         "slowapi",
         "dotenv",
         "sqlalchemy",

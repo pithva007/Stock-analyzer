@@ -1,7 +1,18 @@
 // AI Chatbot Widget JavaScript - Enhanced Version
-let chatSessionId = 'user_' + Date.now();
+let chatSessionId = generateChatSessionId();
 let chatOpen = false;
 let isTyping = false;
+
+function generateChatSessionId() {
+    const suffix = (window.crypto && crypto.randomUUID)
+        ? crypto.randomUUID()
+        : `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    return `user_${suffix}`;
+}
+
+window.addEventListener('zenith:auth-changed', () => {
+    chatSessionId = generateChatSessionId();
+});
 
 // Initialize chatbot widget
 function initChatbot() {
@@ -163,7 +174,18 @@ function sendQuickPrompt(message) {
     sendChatMessage();
 }
 
-function clearChatHistory() {
+async function clearChatHistory() {
+    const oldSessionId = chatSessionId;
+    chatSessionId = generateChatSessionId();
+    if (window.auth && window.auth.isAuthenticated()) {
+        try {
+            await window.auth.authFetch(`/api/chat/session/${encodeURIComponent(oldSessionId)}`, {
+                method: 'DELETE'
+            });
+        } catch (e) {
+            console.warn('Failed to clear remote chat session:', e);
+        }
+    }
     const messagesContainer = document.getElementById('chatMessages');
     messagesContainer.innerHTML = `
         <div class="flex items-start gap-3 animate-fadeIn">
@@ -183,6 +205,11 @@ async function sendChatMessage() {
 
     if (!message || isTyping) return;
 
+    if (window.auth && !window.auth.isAuthenticated()) {
+        window.auth.openModal('login', 'Please sign in to chat with the AI Investment Advisor.');
+        return;
+    }
+
     isTyping = true;
 
     // Add user message to UI
@@ -193,11 +220,15 @@ async function sendChatMessage() {
     showTypingIndicator();
 
     try {
-        // Get portfolio data (assuming portfolioData is globally available from main app)
-        const portfolio = window.portfolioData || [];
+        // Read live portfolio from main app helper
+        const portfolio = typeof window.getPortfolioData === 'function'
+            ? window.getPortfolioData()
+            : (window.portfolioData || []);
 
-        // Call chatbot API
-        const response = await fetch('/api/chat/advisor', {
+        const fetcher = (window.auth && window.auth.authFetch) ? window.auth.authFetch : fetch;
+
+        // Call protected chatbot API with JWT
+        const response = await fetcher('/api/chat/advisor', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -214,13 +245,22 @@ async function sendChatMessage() {
             })
         });
 
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
 
         // Remove typing indicator
         removeTypingIndicator();
 
-        // Add bot response
-        addMessageToChat('bot', data.response, data);
+        if (!response.ok) {
+            const detail = (window.auth && window.auth.extractErrorMessage)
+                ? window.auth.extractErrorMessage(data, `Request failed (${response.status})`)
+                : (data.detail || data.error || `Request failed (${response.status})`);
+            const prefix = response.status === 401 ? '🔒 ' : '❌ ';
+            addMessageToChat('bot', `${prefix}${detail}`, { action: 'ERROR' });
+        } else if (typeof data.response !== 'string') {
+            addMessageToChat('bot', '❌ Unexpected response from advisor. Please try again.', { action: 'ERROR' });
+        } else {
+            addMessageToChat('bot', data.response, data);
+        }
 
     } catch (error) {
         removeTypingIndicator();
@@ -247,8 +287,8 @@ function addMessageToChat(sender, message, metadata = {}) {
             </div>
         `;
     } else {
-        // Convert markdown-style formatting to HTML
-        let formattedMessage = message
+        // Escape HTML first to prevent XSS, then apply safe markdown formatting
+        let formattedMessage = escapeHtml(message)
             .replace(/\*\*(.*?)\*\*/g, '<strong class="text-white">$1</strong>')
             .replace(/_(.*?)_/g, '<em>$1</em>')
             .replace(/•/g, '<span class="text-blue-400">•</span>')

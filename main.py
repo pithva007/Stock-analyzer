@@ -17,24 +17,29 @@ import matplotlib
 matplotlib.use('Agg') # Essential for running on a server/background
 import matplotlib.pyplot as plt
 
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, File, UploadFile, HTTPException, WebSocket, WebSocketDisconnect, Depends
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, validator
+from sqlalchemy.orm import Session
 from typing import Optional, List, Dict
 import asyncio
 from nltk.sentiment.vader import SentimentIntensityAnalyzer
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, r2_score
 
-# Import configuration and authentication
+# Import configuration, database, and authentication
 from config import settings
+from database import init_db
+from models import UserPortfolioHolding
 from auth.routes import router as auth_router
-from auth.security import get_current_user
-from auth.models import User as AuthUser
+from auth.security import get_current_user, get_db
+from auth.models import AuthUser
 from auth.rate_limiter import limiter, rate_limit_exceeded_handler, GENERAL_RATE_LIMIT, ML_RATE_LIMIT, CHATBOT_RATE_LIMIT
+from auth.validators import FileUploadValidator
 from slowapi.errors import RateLimitExceeded
 
 # Import analytics modules
@@ -130,12 +135,20 @@ except Exception as e:
     XGBOOST_AVAILABLE = False
     logger.warning(f"⚠️ XGBoost Error ({e}). Falling back to Random Forest.")
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings.validate_security()
+    init_db()
+    logger.info("✅ Database initialized and security settings validated")
+    yield
+
 app = FastAPI(
     title="Zenith Pro AI", 
     description="High-Performance Financial Dashboard with AI-Powered Analytics",
     version="2.0.0",
     docs_url="/api/docs",
-    redoc_url="/api/redoc"
+    redoc_url="/api/redoc",
+    lifespan=lifespan
 )
 templates = Jinja2Templates(directory="templates")
 
@@ -147,10 +160,11 @@ app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 chatbot_orchestrator = None
 
 # --- CORS SETUP ---
+allow_wildcard_origin = "*" in settings.ALLOWED_ORIGINS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.ALLOWED_ORIGINS if settings.ENVIRONMENT == "production" else ["*"],
-    allow_credentials=True,
+    allow_origins=settings.ALLOWED_ORIGINS,
+    allow_credentials=not allow_wildcard_origin,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -1152,15 +1166,18 @@ async def chat_advisor(
             )
             logger.info("Chatbot initialized successfully")
         
-        # Process query
+        # Process query (isolated to current user)
         response = chatbot_orchestrator.process_query(
             user_message=chat_request.message,
             session_id=chat_request.session_id,
-            user_portfolio=chat_request.user_portfolio
+            user_portfolio=chat_request.user_portfolio,
+            owner_user_id=current_user.id
         )
         
         return JSONResponse(response)
         
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Access denied for this chat session")
     except Exception as e:
         logger.error(f"Chat endpoint error: {e}", exc_info=True)
         return JSONResponse({
@@ -1192,27 +1209,47 @@ async def get_suggested_prompts():
 
 
 @app.get("/api/chat/history/{session_id}")
-async def get_conversation_history(session_id: str):
-    """Get conversation history for a session"""
+@limiter.limit(GENERAL_RATE_LIMIT)
+async def get_conversation_history(
+    request: Request,
+    session_id: str,
+    current_user: AuthUser = Depends(get_current_user)
+):
+    """Get conversation history for a session owned by the authenticated user"""
     global chatbot_orchestrator
     
     if chatbot_orchestrator:
-        history = chatbot_orchestrator.get_conversation_history(session_id)
-        return JSONResponse({"history": history})
-    else:
-        return JSONResponse({"history": []})
+        try:
+            history = chatbot_orchestrator.get_conversation_history(
+                session_id,
+                owner_user_id=current_user.id
+            )
+            return JSONResponse({"history": history})
+        except PermissionError:
+            raise HTTPException(status_code=403, detail="Access denied for this chat session")
+    return JSONResponse({"history": []})
 
 
 @app.delete("/api/chat/session/{session_id}")
-async def clear_conversation(session_id: str):
-    """Clear conversation history"""
+@limiter.limit(GENERAL_RATE_LIMIT)
+async def clear_conversation(
+    request: Request,
+    session_id: str,
+    current_user: AuthUser = Depends(get_current_user)
+):
+    """Clear conversation history for a session owned by the authenticated user"""
     global chatbot_orchestrator
     
     if chatbot_orchestrator:
-        success = chatbot_orchestrator.clear_session(session_id)
-        return JSONResponse({"success": success})
-    else:
-        return JSONResponse({"success": True})
+        try:
+            success = chatbot_orchestrator.clear_session(
+                session_id,
+                owner_user_id=current_user.id
+            )
+            return JSONResponse({"success": success})
+        except PermissionError:
+            raise HTTPException(status_code=403, detail="Access denied for this chat session")
+    return JSONResponse({"success": True})
 
 
 # --- ENHANCED FILE PARSER WITH BETTER ERROR HANDLING ---
@@ -1410,16 +1447,119 @@ def process_file_smart(file_bytes, filename):
     logger.info(f"Successfully parsed {len(stocks)} stocks from {filename}")
     return {"stocks": stocks, "parsed_count": len(stocks), "skipped_count": skipped_count}
 
-@app.post("/upload")
-async def upload_file(file: UploadFile = File(...)):
+class PortfolioHoldingItem(BaseModel):
+    symbol: str = Field(..., min_length=1, max_length=40)
+    qty: float = Field(..., gt=0)
+    avg: float = Field(0.0, ge=0.0)
+
+
+class PortfolioSyncRequest(BaseModel):
+    holdings: List[PortfolioHoldingItem] = Field(default_factory=list, max_length=500)
+
+
+@app.get("/api/portfolio")
+@limiter.limit(GENERAL_RATE_LIMIT)
+async def get_user_portfolio(
+    request: Request,
+    current_user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Get saved portfolio holdings for the authenticated user."""
+    rows = (
+        db.query(UserPortfolioHolding)
+        .filter(UserPortfolioHolding.auth_user_id == current_user.id)
+        .order_by(UserPortfolioHolding.stock_symbol.asc())
+        .all()
+    )
+    return {
+        "holdings": [
+            {
+                "symbol": row.stock_symbol,
+                "qty": row.quantity,
+                "avg": row.avg_price,
+                "invested": row.quantity * row.avg_price,
+                "current": 0,
+            }
+            for row in rows
+        ]
+    }
+
+
+@app.put("/api/portfolio")
+@limiter.limit(GENERAL_RATE_LIMIT)
+async def save_user_portfolio(
+    request: Request,
+    payload: PortfolioSyncRequest,
+    current_user: AuthUser = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Replace the authenticated user's saved portfolio holdings atomically."""
+    merged: Dict[str, Dict[str, float]] = {}
+    for item in payload.holdings:
+        sym = item.symbol.strip().upper()
+        if not sym:
+            continue
+        if sym in merged:
+            prev = merged[sym]
+            total_qty = prev["qty"] + item.qty
+            weighted_avg = (
+                (prev["qty"] * prev["avg"] + item.qty * item.avg) / total_qty
+                if total_qty > 0
+                else 0.0
+            )
+            merged[sym] = {"qty": total_qty, "avg": weighted_avg}
+        else:
+            merged[sym] = {"qty": item.qty, "avg": item.avg}
+
     try:
-        contents = await file.read()
-        return JSONResponse(process_file_smart(contents, file.filename.lower()))
+        db.query(UserPortfolioHolding).filter(
+            UserPortfolioHolding.auth_user_id == current_user.id
+        ).delete(synchronize_session=False)
+        for sym, vals in merged.items():
+            db.add(
+                UserPortfolioHolding(
+                    auth_user_id=current_user.id,
+                    stock_symbol=sym,
+                    quantity=vals["qty"],
+                    avg_price=vals["avg"],
+                )
+            )
+        db.commit()
+        return {"saved_count": len(merged)}
     except Exception as e:
-        return JSONResponse({"error": str(e)}, status_code=500)
+        db.rollback()
+        logger.error(f"Error saving portfolio for user {current_user.id}: {e}")
+        raise HTTPException(status_code=500, detail="Failed to save portfolio")
+
+
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
+
+
+@app.post("/upload")
+@limiter.limit(GENERAL_RATE_LIMIT)
+async def upload_file(request: Request, file: UploadFile = File(...)):
+    try:
+        filename = file.filename or ""
+        contents = await file.read(MAX_UPLOAD_BYTES + 1)
+        try:
+            FileUploadValidator(
+                filename=filename,
+                content_type=file.content_type or "application/octet-stream",
+                size=len(contents),
+            )
+        except Exception as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+
+        return JSONResponse(process_file_smart(contents, filename.lower()))
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Upload error: {e}", exc_info=True)
+        return JSONResponse({"error": "Failed to process uploaded file"}, status_code=500)
 
 @app.post("/analyze")
-def analyze_stock(req: AnalysisRequest):
+@limiter.limit(GENERAL_RATE_LIMIT)
+def analyze_stock(request: Request, req: AnalysisRequest):
     # NOTE: Using standard 'def' here makes FastAPI run this in a threadpool
     try:
         ticker = req.ticker

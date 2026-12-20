@@ -11,7 +11,18 @@ class UserRegister(BaseModel):
     name: str = Field(..., min_length=2, max_length=100, description="Full name of the user")
     email: EmailStr = Field(..., description="Valid email address")
     password: str = Field(..., min_length=8, max_length=72, description="Password (min 8 chars, max 72 UTF-8 bytes)")
-    
+
+    @validator('name')
+    def validate_name(cls, v):
+        v = v.strip()
+        if len(v) < 2:
+            raise ValueError('Name must be at least 2 characters long')
+        return v
+
+    @validator('email')
+    def normalize_email(cls, v):
+        return v.strip().lower()
+
     @validator('password')
     def validate_password_strength(cls, v):
         """Validate password has minimum strength requirements"""
@@ -27,10 +38,16 @@ class UserRegister(BaseModel):
             raise ValueError('Password must contain at least one digit')
         return v
 
+
 class UserLogin(BaseModel):
     """Schema for user login"""
     email: EmailStr
     password: str = Field(..., max_length=72)
+
+    @validator('email')
+    def normalize_email(cls, v):
+        return v.strip().lower()
+
 
 class Token(BaseModel):
     """Schema for JWT token response"""
@@ -39,9 +56,12 @@ class Token(BaseModel):
     expires_in: int = 3600
     user: dict
 
+
 class TokenData(BaseModel):
     """Schema for token data"""
     email: Optional[str] = None
+    uid: Optional[int] = None
+
 
 class UserResponse(BaseModel):
     """Schema for user response (without sensitive data)"""
@@ -50,20 +70,44 @@ class UserResponse(BaseModel):
     email: str
     is_active: bool
     created_at: datetime
-    
+
     class Config:
         from_attributes = True
+
+
+class UserUpdateResponse(UserResponse):
+    """Schema for profile update response, including a refreshed token if email changed."""
+    access_token: Optional[str] = None
+    token_type: Optional[str] = None
+    expires_in: Optional[int] = None
+
 
 class UserUpdate(BaseModel):
     """Schema for updating user profile"""
     name: Optional[str] = Field(None, min_length=2, max_length=100)
     email: Optional[EmailStr] = None
 
+    @validator('name')
+    def validate_name(cls, v):
+        if v is None:
+            return v
+        v = v.strip()
+        if len(v) < 2:
+            raise ValueError('Name must be at least 2 characters long')
+        return v
+
+    @validator('email')
+    def normalize_email(cls, v):
+        if v is None:
+            return v
+        return v.strip().lower()
+
+
 class PasswordChange(BaseModel):
     """Schema for password change"""
     old_password: str
     new_password: str = Field(..., min_length=8, max_length=72)
-    
+
     @validator('new_password')
     def validate_new_password_strength(cls, v):
         """Validate new password has minimum strength requirements"""

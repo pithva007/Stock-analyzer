@@ -16,8 +16,9 @@ logger = logging.getLogger(__name__)
 class ConversationContext:
     """Manages conversation history and context"""
     
-    def __init__(self, session_id: str):
+    def __init__(self, session_id: str, owner_user_id: Optional[int] = None):
         self.session_id = session_id
+        self.owner_user_id = owner_user_id
         self.history = []
         self.last_ticker = None
         self.last_intent = None
@@ -82,11 +83,13 @@ class ChatOrchestrator:
         self.decision_engine = DecisionIntelligenceEngine()  # Decision Intelligence Engine
         self.nlg = NLGGenerator()
         
-        # Session management (in-memory for now)
+        # Session management (in-memory, bounded to prevent unbounded growth)
         self.sessions: Dict[str, ConversationContext] = {}
+        self.max_sessions = 500
     
     def process_query(self, user_message: str, session_id: str, 
-                     user_portfolio: Optional[Dict] = None) -> Dict:
+                     user_portfolio: Optional[Dict] = None,
+                     owner_user_id: Optional[int] = None) -> Dict:
         """
         Process user query and generate response
         
@@ -99,8 +102,8 @@ class ChatOrchestrator:
             Response dictionary with message, action, insights, etc.
         """
         try:
-            # Get or create session context
-            context = self._get_or_create_session(session_id)
+            # Get or create session context (enforce ownership when owner_user_id is set)
+            context = self._get_or_create_session(session_id, owner_user_id=owner_user_id)
             
             # Step 1: Classify intent
             intent_result = self.intent_classifier.classify(
@@ -165,6 +168,8 @@ class ChatOrchestrator:
             
             return response
         
+        except PermissionError:
+            raise
         except Exception as e:
             logger.error(f"Error processing query: {e}", exc_info=True)
             return {
@@ -177,21 +182,36 @@ class ChatOrchestrator:
                 'timestamp': datetime.now().isoformat()
             }
     
-    def _get_or_create_session(self, session_id: str) -> ConversationContext:
-        """Get existing session or create new one"""
-        if session_id not in self.sessions:
-            self.sessions[session_id] = ConversationContext(session_id)
+    def _get_or_create_session(self, session_id: str, owner_user_id: Optional[int] = None) -> ConversationContext:
+        """Get existing session or create new one, enforcing owner isolation."""
+        if session_id in self.sessions:
+            ctx = self.sessions[session_id]
+            if owner_user_id is not None and ctx.owner_user_id is not None and ctx.owner_user_id != owner_user_id:
+                raise PermissionError("Session belongs to another user")
+            if ctx.owner_user_id is None and owner_user_id is not None:
+                ctx.owner_user_id = owner_user_id
+            return ctx
+        if len(self.sessions) >= self.max_sessions:
+            oldest_key = min(self.sessions, key=lambda k: self.sessions[k].created_at)
+            del self.sessions[oldest_key]
+        self.sessions[session_id] = ConversationContext(session_id, owner_user_id=owner_user_id)
         return self.sessions[session_id]
     
-    def get_conversation_history(self, session_id: str) -> list:
+    def get_conversation_history(self, session_id: str, owner_user_id: Optional[int] = None) -> list:
         """Get conversation history for a session"""
         if session_id in self.sessions:
-            return self.sessions[session_id].history
+            ctx = self.sessions[session_id]
+            if owner_user_id is not None and ctx.owner_user_id is not None and ctx.owner_user_id != owner_user_id:
+                raise PermissionError("Session belongs to another user")
+            return ctx.history
         return []
     
-    def clear_session(self, session_id: str) -> bool:
+    def clear_session(self, session_id: str, owner_user_id: Optional[int] = None) -> bool:
         """Clear a conversation session"""
         if session_id in self.sessions:
+            ctx = self.sessions[session_id]
+            if owner_user_id is not None and ctx.owner_user_id is not None and ctx.owner_user_id != owner_user_id:
+                raise PermissionError("Session belongs to another user")
             del self.sessions[session_id]
             return True
         return False

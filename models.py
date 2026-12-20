@@ -1,7 +1,10 @@
-from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Text
+from sqlalchemy import Column, Integer, String, Float, ForeignKey, DateTime, Text, UniqueConstraint
 from sqlalchemy.orm import relationship
 from database import Base
-from datetime import datetime
+from datetime import datetime, timezone
+
+def _utcnow():
+    return datetime.now(timezone.utc)
 
 class User(Base):
     __tablename__ = "users"
@@ -97,4 +100,19 @@ class BacktestResult(Base):
     win_rate = Column(Float)
     total_trades = Column(Integer)
     performance_rating = Column(String)
-    created_at = Column(DateTime, default=datetime.utcnow)
+    created_at = Column(DateTime, default=_utcnow)
+
+
+class UserPortfolioHolding(Base):
+    """Per-user saved portfolio holdings linked to auth_users."""
+    __tablename__ = "user_portfolios"
+    __table_args__ = (
+        UniqueConstraint("auth_user_id", "stock_symbol", name="uq_user_portfolio_symbol"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    auth_user_id = Column(Integer, ForeignKey("auth_users.id", ondelete="CASCADE"), index=True, nullable=False)
+    stock_symbol = Column(String, index=True, nullable=False)
+    quantity = Column(Float, nullable=False)
+    avg_price = Column(Float, nullable=False, default=0.0)
+    updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)

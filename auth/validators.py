@@ -63,16 +63,18 @@ class FileUploadValidator(BaseModel):
     
     @validator('content_type')
     def validate_file_type(cls, v):
-        """Only allow .xlsx, .csv, .pdf files"""
+        """Only allow .xlsx, .xls, .csv, .pdf files (or generic octet-stream paired with valid extension)"""
         allowed_types = [
             'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',  # .xlsx
             'application/vnd.ms-excel',  # .xls
             'text/csv',  # .csv
-            'application/pdf'  # .pdf
+            'application/csv',  # .csv variant
+            'application/pdf',  # .pdf
+            'application/octet-stream',  # browser/CLI generic binary; extension still strictly checked
         ]
-        if v not in allowed_types:
+        if (v or '').split(';')[0].strip().lower() not in allowed_types:
             raise ValueError(
-                'Invalid file type. Only .xlsx, .csv, and .pdf files are allowed'
+                'Invalid file type. Only .xlsx, .xls, .csv, and .pdf files are allowed'
             )
         return v
     

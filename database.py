@@ -29,7 +29,18 @@ Base = declarative_base()
 def init_db():
     """Initialize database with all tables"""
     # Import all models to ensure they are registered with Base
-    from models import User, Stock, Portfolio, Fundamental, TradingSignal
-    from auth.models import User as AuthUser
-    
+    from models import (
+        User,
+        Stock,
+        Portfolio,
+        Fundamental,
+        TradingSignal,
+        RiskMetric,
+        PortfolioOptimization,
+        SentimentData,
+        BacktestResult,
+        UserPortfolioHolding,
+    )
+    from auth.models import AuthUser
+
     Base.metadata.create_all(bind=engine)

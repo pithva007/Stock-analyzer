@@ -771,6 +771,7 @@
             }
         }
     </style>
+    <script src="/templates/auth.js" defer></script>
     <script src="/templates/chatbot.js" defer></script>
     <script src="/templates/live_session.js" defer></script>
 </head>
@@ -820,6 +821,7 @@
                 <i class="fa-solid fa-cloud-arrow-up"></i>
                 <span class="hidden md:inline">Import</span>
             </button>
+            <div id="authNavSlot"></div>
             <button onclick="toggleMobileMenu()" class="btn-secondary md:hidden">
                 <i class="fa-solid fa-bars"></i>
             </button>
@@ -851,6 +853,7 @@
                     Market Live
                 </div>
             </div>
+            <div id="authNavSlotMobile" class="flex justify-center pt-1"></div>
         </div>
     </div>
 
@@ -1028,15 +1031,32 @@
     <div id="toast" class="toast"></div>
 
     <script>
-        // --- LOCAL STORAGE KEYS ---
+        // --- LOCAL STORAGE KEYS (scoped per signed-in user) ---
         const PORTFOLIO_STORAGE_KEY = 'zenith_portfolio_data';
+        let lastAuthUserId = null;
+
+        function getActivePortfolioStorageKey() {
+            const user = (window.auth && window.auth.getUser) ? window.auth.getUser() : null;
+            return user && user.id ? `${PORTFOLIO_STORAGE_KEY}_u${user.id}` : `${PORTFOLIO_STORAGE_KEY}_guest`;
+        }
+
+        function serializeLeanHoldings(items) {
+            return (items || []).map(p => ({
+                symbol: p.symbol,
+                qty: Number(p.qty) || 0,
+                avg: Number(p.avg) || 0,
+                invested: (Number(p.qty) || 0) * (Number(p.avg) || 0),
+                current: 0
+            })).filter(p => p.symbol && p.qty > 0);
+        }
 
         // --- LOAD PORTFOLIO FROM STORAGE ---
         function loadPortfolioFromStorage() {
             try {
-                const saved = localStorage.getItem(PORTFOLIO_STORAGE_KEY);
+                const key = getActivePortfolioStorageKey();
+                const saved = localStorage.getItem(key) || (key.endsWith('_guest') ? localStorage.getItem(PORTFOLIO_STORAGE_KEY) : null);
                 if (saved) {
-                    return JSON.parse(saved);
+                    return serializeLeanHoldings(JSON.parse(saved));
                 }
             } catch (e) {
                 console.error('Failed to load portfolio from storage:', e);
@@ -1044,16 +1064,78 @@
             return [];
         }
 
-        // --- SAVE PORTFOLIO TO STORAGE ---
-        function savePortfolioToStorage() {
+        // --- SAVE PORTFOLIO TO STORAGE (and backend when signed in) ---
+        function savePortfolioToStorage(syncRemote = false) {
             try {
-                localStorage.setItem(PORTFOLIO_STORAGE_KEY, JSON.stringify(portfolioData));
+                const lean = serializeLeanHoldings(portfolioData);
+                localStorage.setItem(getActivePortfolioStorageKey(), JSON.stringify(lean));
+                window.portfolioData = portfolioData;
+                if (syncRemote && window.auth && window.auth.isAuthenticated()) {
+                    window.auth.authFetch('/api/portfolio', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            holdings: lean.map(h => ({ symbol: h.symbol, qty: h.qty, avg: h.avg }))
+                        })
+                    }).catch(err => console.warn('Remote portfolio sync failed:', err));
+                }
             } catch (e) {
                 console.error('Failed to save portfolio to storage:', e);
             }
         }
 
+        function resetPortfolioUI() {
+            document.getElementById('table-body').innerHTML = '';
+            document.getElementById('total-invested').textContent = '₹0';
+            document.getElementById('current-value').textContent = '₹0';
+            document.getElementById('total-profit').textContent = '₹0';
+            document.getElementById('total-profit').className = 'text-2xl md:text-3xl font-black';
+            document.getElementById('pnl-percent').textContent = '0%';
+            document.getElementById('day-profit').textContent = '₹0';
+            document.getElementById('day-profit').className = 'text-2xl md:text-3xl font-black';
+            document.getElementById('status-text').textContent = 'Upload portfolio to begin AI analysis';
+            if (chartInstance) {
+                chartInstance.destroy();
+                chartInstance = null;
+            }
+        }
+
+        async function loadUserPortfolioFromServer() {
+            if (!window.auth || !window.auth.isAuthenticated()) return;
+            try {
+                const res = await window.auth.authFetch('/api/portfolio');
+                if (!res.ok) return;
+                const data = await res.json();
+                const remoteHoldings = serializeLeanHoldings(data.holdings || []);
+                portfolioData = remoteHoldings;
+                window.portfolioData = portfolioData;
+                localStorage.setItem(getActivePortfolioStorageKey(), JSON.stringify(remoteHoldings));
+                resetPortfolioUI();
+                if (portfolioData.length > 0) {
+                    restorePortfolioUI();
+                }
+            } catch (e) {
+                console.warn('Failed to load remote portfolio:', e);
+            }
+        }
+
         let portfolioData = loadPortfolioFromStorage();
+        window.portfolioData = portfolioData;
+        window.getPortfolioData = () => portfolioData;
+
+        window.addEventListener('zenith:auth-changed', (ev) => {
+            const user = ev.detail && ev.detail.user ? ev.detail.user : null;
+            const nextId = user ? user.id : null;
+            if (nextId === lastAuthUserId) return;
+            lastAuthUserId = nextId;
+            if (user) {
+                loadUserPortfolioFromServer();
+            } else {
+                portfolioData = [];
+                window.portfolioData = portfolioData;
+                resetPortfolioUI();
+            }
+        });
         let chartInstance = null;
         let priceChartInstance = null;
         let sortDirection = {};
@@ -1620,7 +1702,10 @@
                     body: formData
                 });
 
-                if (!response.ok) throw new Error('Upload failed');
+                if (!response.ok) {
+                    const errBody = await response.json().catch(() => ({}));
+                    throw new Error(errBody.detail || errBody.error || 'Upload failed');
+                }
 
                 const result = await response.json();
 
@@ -1636,6 +1721,8 @@
                     invested: s.qty * (s.avg_price || 0),
                     current: 0
                 }));
+                window.portfolioData = portfolioData;
+                savePortfolioToStorage(true);
 
                 showToast(`Loaded ${result.parsed_count} stocks. Fetching prices...`, 'success');
 
@@ -2176,24 +2263,20 @@
 
             if (confirm('Are you sure you want to clear all portfolio data? This cannot be undone.')) {
                 portfolioData = [];
+                window.portfolioData = portfolioData;
 
-                // Clear from localStorage
+                // Clear from localStorage and remote backend if signed in
+                localStorage.removeItem(getActivePortfolioStorageKey());
                 localStorage.removeItem(PORTFOLIO_STORAGE_KEY);
-
-                document.getElementById('table-body').innerHTML = '';
-                document.getElementById('total-invested').textContent = '₹0';
-                document.getElementById('current-value').textContent = '₹0';
-                document.getElementById('total-profit').textContent = '₹0';
-                document.getElementById('total-profit').className = 'text-2xl md:text-3xl font-black';
-                document.getElementById('pnl-percent').textContent = '0%';
-                document.getElementById('day-profit').textContent = '₹0';
-                document.getElementById('day-profit').className = 'text-2xl md:text-3xl font-black';
-                document.getElementById('status-text').textContent = 'Upload portfolio to begin AI analysis';
-
-                if (chartInstance) {
-                    chartInstance.destroy();
-                    chartInstance = null;
+                if (window.auth && window.auth.isAuthenticated()) {
+                    window.auth.authFetch('/api/portfolio', {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ holdings: [] })
+                    }).catch(err => console.warn('Remote portfolio clear failed:', err));
                 }
+
+                resetPortfolioUI();
 
                 showToast('Portfolio data cleared', 'success');
             }

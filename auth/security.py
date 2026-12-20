@@ -2,28 +2,26 @@
 Security utilities for JWT authentication and password hashing
 """
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 import bcrypt
 from jose import JWTError, jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
+from config import settings
 from database import SessionLocal
-from auth.models import User as AuthUser
-import os
-from dotenv import load_dotenv
-
-load_dotenv()
+from auth.models import AuthUser
 
 logger = logging.getLogger(__name__)
 
-# Security configuration
-SECRET_KEY = os.getenv("SECRET_KEY", "your-secret-key-please-change-in-production-09876543210")
+# Single source of truth for security configuration (from config.settings)
+SECRET_KEY = settings.SECRET_KEY
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "60"))
+ACCESS_TOKEN_EXPIRE_MINUTES = settings.ACCESS_TOKEN_EXPIRE_MINUTES
 
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
+# Points to OAuth2 form-encoded endpoint so Swagger UI "Authorize" works cleanly
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/token")
 
 MAX_BCRYPT_PASSWORD_BYTES = 72
 
@@ -46,17 +44,31 @@ def get_password_hash(password: str) -> str:
         raise ValueError(f"Password must not exceed {MAX_BCRYPT_PASSWORD_BYTES} UTF-8 bytes")
     return bcrypt.hashpw(password_bytes, bcrypt.gensalt()).decode("utf-8")
 
+
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     """Create a JWT access token"""
     to_encode = data.copy()
+    now = datetime.now(timezone.utc)
     if expires_delta:
-        expire = datetime.utcnow() + expires_delta
+        expire = now + expires_delta
     else:
-        expire = datetime.utcnow() + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    
-    to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
-    return encoded_jwt
+        expire = now + timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+
+    to_encode.update({"exp": expire, "iat": now})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def create_user_token(user: AuthUser) -> str:
+    """Create a JWT bound to immutable user id, email, and token_version."""
+    return create_access_token(
+        data={
+            "sub": user.email,
+            "uid": user.id,
+            "tv": user.token_version,
+        },
+        expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES),
+    )
+
 
 def decode_access_token(token: str) -> Optional[dict]:
     """Decode and verify a JWT token"""
@@ -64,8 +76,9 @@ def decode_access_token(token: str) -> Optional[dict]:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
         return payload
     except JWTError as e:
-        logger.error(f"JWT decode error: {e}")
+        logger.warning(f"JWT decode error: {e}")
         return None
+
 
 def get_db():
     """Database dependency"""
@@ -74,6 +87,7 @@ def get_db():
         yield db
     finally:
         db.close()
+
 
 async def get_current_user(
     token: str = Depends(oauth2_scheme),
@@ -87,25 +101,38 @@ async def get_current_user(
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
-    
+
     payload = decode_access_token(token)
     if payload is None:
         raise credentials_exception
-    
-    email: str = payload.get("sub")
-    if email is None:
+
+    uid = payload.get("uid")
+    email: Optional[str] = payload.get("sub")
+    user: Optional[AuthUser] = None
+
+    if uid is not None:
+        try:
+            user = db.query(AuthUser).filter(AuthUser.id == int(uid)).first()
+        except (TypeError, ValueError):
+            raise credentials_exception
+    elif email is not None:
+        user = db.query(AuthUser).filter(AuthUser.email == email.strip().lower()).first()
+    else:
         raise credentials_exception
-    
-    user = db.query(AuthUser).filter(AuthUser.email == email).first()
+
     if user is None or not user.is_active:
         raise credentials_exception
-    
+
+    # Check server-side token version when present (revoked on logout/password change)
+    token_version = payload.get("tv")
+    if token_version is not None and token_version != user.token_version:
+        raise credentials_exception
+
     return user
+
 
 async def get_current_active_user(
     current_user: AuthUser = Depends(get_current_user)
 ) -> AuthUser:
-    """
-    Dependency to get current active user (for future use with user status)
-    """
+    """Dependency to get current active user"""
     return current_user

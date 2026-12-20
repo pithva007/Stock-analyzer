@@ -11,6 +11,7 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://unpkg.com/lightweight-charts/dist/lightweight-charts.standalone.production.js"></script>
     <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/templates/auth.js" defer></script>
     <style>
         :root {
             --primary: #2563eb;
@@ -290,10 +291,13 @@
             <i class="fa-solid fa-chart-line" style="color: var(--primary);"></i>
             Analytics Hub
         </a>
-        <a href="/" class="btn btn-primary">
-            <i class="fa-solid fa-arrow-left"></i>
-            Back to Dashboard
-        </a>
+        <div class="flex items-center gap-3">
+            <div id="authNavSlot"></div>
+            <a href="/" class="btn btn-primary">
+                <i class="fa-solid fa-arrow-left"></i>
+                Back to Dashboard
+            </a>
+        </div>
     </nav>
 
     <div class="max-w-7xl mx-auto p-6">
@@ -581,13 +585,19 @@
 
             showLoading('opt');
             try {
-                const res = await fetch('/api/optimize/portfolio', {
+                const fetcher = (window.auth && window.auth.authFetch) ? window.auth.authFetch : fetch;
+                const res = await fetcher('/api/optimize/portfolio', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ tickers, capital, risk_tolerance: risk })
                 });
-                const data = await res.json();
-                if (data.detail) throw new Error(data.detail);
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.detail) {
+                    const msg = (window.auth && window.auth.extractErrorMessage)
+                        ? window.auth.extractErrorMessage(data, `Request failed (${res.status})`)
+                        : (data.detail || `Request failed (${res.status})`);
+                    throw new Error(msg);
+                }
 
                 // Extract data
                 const portfolio = data.max_sharpe_portfolio || data.max_sharpe || {};
@@ -677,7 +687,8 @@
                 html += '</div>';
                 document.getElementById('opt-result').innerHTML = html;
             } catch (e) {
-                document.getElementById('opt-result').innerHTML = `<div class="error"><i class="fa-solid fa-exclamation-triangle"></i> <strong>Error:</strong> ${e.message}</div>`;
+                const safeMsg = (window.auth && window.auth.escapeHtml) ? window.auth.escapeHtml(e.message) : e.message;
+                document.getElementById('opt-result').innerHTML = `<div class="error"><i class="fa-solid fa-exclamation-triangle"></i> <strong>Error:</strong> ${safeMsg}</div>`;
             }
             hideLoading('opt');
         }
@@ -693,13 +704,19 @@
 
             showLoading('comp');
             try {
-                const res = await fetch('/api/compare/stocks', {
+                const fetcher = (window.auth && window.auth.authFetch) ? window.auth.authFetch : fetch;
+                const res = await fetcher('/api/compare/stocks', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ tickers })
                 });
-                const data = await res.json();
-                if (data.detail) throw new Error(data.detail);
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.detail) {
+                    const msg = (window.auth && window.auth.extractErrorMessage)
+                        ? window.auth.extractErrorMessage(data, `Request failed (${res.status})`)
+                        : (data.detail || `Request failed (${res.status})`);
+                    throw new Error(msg);
+                }
 
                 const actualTickers = data.tickers || tickers;
 
@@ -758,7 +775,8 @@
 
                 document.getElementById('comp-result').innerHTML = html;
             } catch (e) {
-                document.getElementById('comp-result').innerHTML = `<div class="error"><i class="fa-solid fa-exclamation-triangle"></i> <strong>Error:</strong> ${e.message}</div>`;
+                const safeMsg = (window.auth && window.auth.escapeHtml) ? window.auth.escapeHtml(e.message) : e.message;
+                document.getElementById('comp-result').innerHTML = `<div class="error"><i class="fa-solid fa-exclamation-triangle"></i> <strong>Error:</strong> ${safeMsg}</div>`;
             }
             hideLoading('comp');
         }
@@ -769,12 +787,18 @@
             if (!ticker) { alert('Please enter a stock name'); return; }
             showLoading('back');
             try {
-                const res = await fetch('/api/backtest/strategy', {
+                const fetcher = (window.auth && window.auth.authFetch) ? window.auth.authFetch : fetch;
+                const res = await fetcher('/api/backtest/strategy', {
                     method: 'POST', headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ ticker, strategy, params: {} })
                 });
-                const data = await res.json();
-                if (data.detail) throw new Error(data.detail);
+                const data = await res.json().catch(() => ({}));
+                if (!res.ok || data.detail) {
+                    const msg = (window.auth && window.auth.extractErrorMessage)
+                        ? window.auth.extractErrorMessage(data, `Request failed (${res.status})`)
+                        : (data.detail || `Request failed (${res.status})`);
+                    throw new Error(msg);
+                }
                 const perfClass = data.performance_rating === 'Excellent' || data.performance_rating === 'Good' ? 'badge-green' : data.performance_rating === 'Poor' ? 'badge-red' : 'badge-yellow';
                 let html = `<h3 class="font-bold text-lg mb-3">Backtest Results</h3>
                 <div class="mb-4"><span class="badge ${perfClass}">${data.performance_rating || 'N/A'}</span></div>
@@ -787,7 +811,10 @@
                     <div class="metric"><span class="metric-label">Total Trades</span><div class="metric-value">${data.total_trades || 0}</div></div>
                 </div>`;
                 document.getElementById('back-result').innerHTML = html;
-            } catch (e) { document.getElementById('back-result').innerHTML = `<div class="error">Error: ${e.message}</div>`; }
+            } catch (e) {
+                const safeMsg = (window.auth && window.auth.escapeHtml) ? window.auth.escapeHtml(e.message) : e.message;
+                document.getElementById('back-result').innerHTML = `<div class="error">Error: ${safeMsg}</div>`;
+            }
             hideLoading('back');
         }
 
