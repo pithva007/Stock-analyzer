@@ -1323,7 +1323,10 @@
                         body: JSON.stringify({ ticker, buy_price: 0 })
                     });
 
-                    if (!response.ok) throw new Error('Analysis failed');
+                    if (!response.ok) {
+                    const errBody = await response.json().catch(() => ({}));
+                    throw new Error(errBody.detail || errBody.error || 'Analysis failed');
+                }
 
                     const data = await response.json();
                     if (data.error) throw new Error(data.error);
@@ -1907,7 +1910,10 @@
                     body: JSON.stringify({ ticker: symbol, buy_price: avgPrice })
                 });
 
-                if (!response.ok) throw new Error('Analysis failed');
+                if (!response.ok) {
+                    const errBody = await response.json().catch(() => ({}));
+                    throw new Error(errBody.detail || errBody.error || 'Analysis failed');
+                }
 
                 const data = await response.json();
                 if (data.error) throw new Error(data.error);

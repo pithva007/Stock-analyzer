@@ -1,4 +1,5 @@
 import io
+import math
 import re
 import base64
 import pdfplumber
@@ -48,7 +49,7 @@ from analytics.risk_volatility import RiskAnalyzer
 from analytics.portfolio_optimizer import PortfolioOptimizer
 from analytics.goal_planner import GoalPlanner
 from analytics.comparison_engine import StockComparator
-from analytics.sentiment_analyzer import SentimentAnalyzer
+from analytics.sentiment_analyzer import SentimentAnalyzer, fetch_yahoo_news, parse_yahoo_news_items
 from analytics.market_regime import MarketRegimeDetector
 from analytics.backtest_engine import BacktestEngine
 from analytics.live_data import LiveDataEngine, get_market_status, get_live_price, get_intraday_indicators
@@ -209,19 +210,147 @@ class AnalysisRequest(BaseModel):
         return v.upper().strip()
 
 # --- HELPERS ---
+def _safe_finite_float(val) -> Optional[float]:
+    if val is None:
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
 def fmt_cr(val):
-    if val is None or pd.isna(val) or val == 0: return "-"
-    return f"₹{val/1e7:,.2f} Cr"
+    num = _safe_finite_float(val)
+    if num is None or num == 0:
+        return "-"
+    return f"₹{num/1e7:,.2f} Cr"
 
 def fmt_pct(val):
-    if val is None or pd.isna(val): return "-"
-    return f"{val*100:.2f}%"
+    """Format a decimal ratio (e.g., 0.0876 -> '8.76%')."""
+    num = _safe_finite_float(val)
+    if num is None:
+        return "-"
+    return f"{num*100:.2f}%"
+
+def fmt_pct_points(val):
+    """Format a value already expressed in percentage points (e.g., 0.48 -> '0.48%')."""
+    num = _safe_finite_float(val)
+    if num is None:
+        return "N/A"
+    return f"{num:.2f}%"
 
 def fmt_currency(val):
-    if val is None or pd.isna(val) or val == 0: return "₹0"
-    if abs(val) >= 1e7: return f"₹{val/1e7:.2f} Cr"
-    if abs(val) >= 1e5: return f"₹{val/1e5:.2f} L"
-    return f"₹{val:,.2f}"
+    num = _safe_finite_float(val)
+    if num is None or num == 0:
+        return "₹0"
+    if abs(num) >= 1e7:
+        return f"₹{num/1e7:.2f} Cr"
+    if abs(num) >= 1e5:
+        return f"₹{num/1e5:.2f} L"
+    return f"₹{num:,.2f}"
+
+def _latest_statement_value(df: Optional[pd.DataFrame], row_names: List[str]) -> Optional[float]:
+    """Extract the most recent finite value for the first matching row label."""
+    if df is None or not isinstance(df, pd.DataFrame) or df.empty:
+        return None
+    for col_idx in range(df.shape[1]):
+        col = df.iloc[:, col_idx]
+        for label in row_names:
+            if label in col.index:
+                val = _safe_finite_float(col.loc[label])
+                if val is not None:
+                    return val
+    return None
+
+def compute_dividend_yield_pct(info: Dict, current_price: Optional[float]) -> Optional[float]:
+    """
+    Compute annualized dividend yield in percentage points (e.g. 0.48 means 0.48%).
+    Prefers dividendRate / current_price * 100 when available; otherwise uses
+    yfinance 1.x `dividendYield` directly (already expressed in percentage points).
+    Returns None when data is missing or invalid.
+    """
+    if not isinstance(info, dict):
+        return None
+    price = _safe_finite_float(current_price)
+    if price is None or price <= 0:
+        price = _safe_finite_float(info.get('currentPrice') or info.get('regularMarketPrice'))
+
+    div_rate = _safe_finite_float(info.get('dividendRate'))
+    if div_rate is not None and div_rate >= 0 and price is not None and price > 0:
+        if div_rate == 0:
+            raw_dy = _safe_finite_float(info.get('dividendYield'))
+            return raw_dy if (raw_dy is not None and raw_dy >= 0) else 0.0
+        return (div_rate / price) * 100.0
+
+    # In yfinance 1.x, dividendYield is already in percentage points (e.g., 0.48 for 0.48%).
+    raw_dy = _safe_finite_float(info.get('dividendYield'))
+    if raw_dy is not None and raw_dy >= 0:
+        return raw_dy
+    return None
+
+def compute_roce_pct(
+    info: Dict,
+    financials: Optional[pd.DataFrame],
+    balance_sheet: Optional[pd.DataFrame],
+) -> Optional[float]:
+    """
+    Compute Return on Capital Employed (ROCE) in percentage points:
+        ROCE = EBIT / (Total Assets - Current Liabilities) * 100
+    Never substitutes ROA (`returnOnAssets`). Returns None when unavailable.
+    """
+    ebit = _latest_statement_value(financials, ['EBIT', 'Operating Income'])
+    total_assets = _latest_statement_value(balance_sheet, ['Total Assets'])
+    current_liabilities = _latest_statement_value(balance_sheet, ['Current Liabilities'])
+
+    if ebit is None or total_assets is None or current_liabilities is None:
+        return None
+
+    capital_employed = total_assets - current_liabilities
+    if capital_employed <= 0:
+        return None
+
+    roce = (ebit / capital_employed) * 100.0
+    return roce if math.isfinite(roce) else None
+
+def compute_face_value(info: Dict, balance_sheet: Optional[pd.DataFrame]) -> Optional[float]:
+    """
+    Compute Face Value (par value) per share from balance sheet equity share capital:
+        Face Value = Capital Stock / Share Issued
+    Only returns a value when trading currency and financialCurrency match so a
+    foreign-currency balance sheet (e.g., USD) is never mislabeled in INR.
+    """
+    if not isinstance(info, dict):
+        return None
+    trade_currency = str(info.get('currency') or '').strip().upper()
+    fin_currency = str(info.get('financialCurrency') or '').strip().upper()
+    if not trade_currency or not fin_currency or trade_currency != fin_currency:
+        return None
+
+    share_capital = _latest_statement_value(balance_sheet, ['Capital Stock', 'Common Stock'])
+    shares = _latest_statement_value(balance_sheet, ['Share Issued', 'Ordinary Shares Number'])
+    if share_capital is None or shares is None or share_capital <= 0 or shares <= 0:
+        return None
+
+    fv = share_capital / shares
+    if not math.isfinite(fv) or fv <= 0:
+        return None
+    return fv
+
+def format_face_value(fv: Optional[float], currency: Optional[str]) -> str:
+    if fv is None or not math.isfinite(fv) or fv <= 0:
+        return "N/A"
+    sym = "₹" if str(currency or "INR").upper() == "INR" else f"{str(currency).upper()} "
+    rounded = round(fv)
+    if rounded > 0 and abs(fv - rounded) / rounded <= 0.02:
+        return f"{sym}{rounded}"
+    return f"{sym}{fv:.2f}"
+
+def compute_obv(close: pd.Series, volume: pd.Series) -> pd.Series:
+    """Standard On-Balance Volume: +volume on up days, -volume on down days, 0 on flat."""
+    close_s = close.astype(float)
+    vol_s = volume.astype(float).fillna(0.0)
+    direction = np.sign(close_s.diff()).fillna(0.0)
+    return (vol_s * direction).cumsum()
 
 # --- CACHE HELPERS ---
 def get_cache_key(ticker: str, buy_price: float) -> str:
@@ -240,443 +369,505 @@ def set_cached_analysis(ticker: str, buy_price: float, data: dict):
     key = get_cache_key(ticker, buy_price)
     analysis_cache[key] = (data, time.time())
 
-# --- GOOGLE FINANCE FALLBACK SCRAPER ---
-def fetch_from_google_finance(ticker: str):
-    """Fallback: Fetch stock data from Google Finance when yfinance fails"""
-    try:
-        from bs4 import BeautifulSoup
-        import requests as req
-        
-        # Map ticker to Google Finance format
-        symbol = ticker.replace('.NS', '').replace('.BO', '').upper()
-        url = f'https://www.google.com/finance/quote/{symbol}:NSE'
-        
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36'
-        }
-        
-        r = req.get(url, headers=headers, timeout=15)
-        if r.status_code != 200:
-            # Try BSE
-            url = f'https://www.google.com/finance/quote/{symbol}:BOM'
-            r = req.get(url, headers=headers, timeout=15)
-        
-        if r.status_code == 200:
-            soup = BeautifulSoup(r.text, 'html.parser')
-            
-            # Find current price
-            price_div = soup.find('div', {'class': 'YMlKec fxKbKc'})
-            if price_div:
-                price_text = price_div.text.replace(',', '').replace('₹', '').strip()
-                current_price = float(price_text)
-                
-                # Find change and percent
-                change_div = soup.find('div', {'class': 'JwB6zf'})
-                change = 0.0
-                change_pct = 0.0
-                if change_div:
-                    spans = change_div.find_all('span')
-                    for span in spans:
-                        text = span.text.strip()
-                        if '₹' in text or text.replace(',', '').replace('-', '').replace('.', '').isdigit():
-                            change = float(text.replace('₹', '').replace(',', '').replace('+', ''))
-                        elif '%' in text:
-                            change_pct = float(text.replace('%', '').replace('+', ''))
-                
-                prev_close = current_price - change
-                
-                # Create a larger DataFrame for ML compatibility (need ~500 rows for training)
-                dates = pd.date_range(end=datetime.now(), periods=500, freq='D')
-                df = pd.DataFrame({
-                    'Open': [current_price * 0.995] * 500,
-                    'High': [current_price * 1.01] * 500,
-                    'Low': [current_price * 0.99] * 500,
-                    'Close': [current_price] * 500,
-                    'Volume': [1000000] * 500
-                }, index=dates)
-                
-                # Add realistic variation for technical indicators
-                for i in range(500):
-                    variation = np.random.uniform(-0.02, 0.02)
-                    df.iloc[i, df.columns.get_loc('Close')] = current_price * (1 + variation * (1 - i/500))
-                    df.iloc[i, df.columns.get_loc('Open')] = df.iloc[i]['Close'] * np.random.uniform(0.995, 1.005)
-                    df.iloc[i, df.columns.get_loc('High')] = max(df.iloc[i]['Open'], df.iloc[i]['Close']) * np.random.uniform(1.0, 1.02)
-                    df.iloc[i, df.columns.get_loc('Low')] = min(df.iloc[i]['Open'], df.iloc[i]['Close']) * np.random.uniform(0.98, 1.0)
-                
-                df['Close'] = df['Close'].astype(float)
-                df['Open'] = df['Open'].astype(float)
-                df['High'] = df['High'].astype(float)
-                df['Low'] = df['Low'].astype(float)
-                df['Volume'] = df['Volume'].astype(int)
-                
-                logger.info(f"✅ Got {symbol} from Google Finance: ₹{current_price:.2f}")
-                
-                # Create a mock stock object with info
-                class MockStock:
-                    def __init__(self, ticker, price, prev_close):
-                        self.ticker = ticker
-                        self._info = {
-                            'currentPrice': price,
-                            'previousClose': prev_close,
-                            'marketCap': price * 1e9,
-                            'shortName': symbol,
-                            'longName': f'{symbol} Ltd',
-                        }
-                    
-                    @property
-                    def info(self):
-                        return self._info
-                    
-                    def history(self, **kwargs):
-                        return df
-                
-                return MockStock(ticker, current_price, prev_close), df
-                
-        return None, None
-    except Exception as e:
-        logger.warning(f"Google Finance fallback failed for {ticker}: {e}")
-        return None, None
+# --- ML PIPELINE CONSTANTS (Single source of truth for evaluation & live inference) ---
+ENSEMBLE_XGB_WEIGHT = 0.6
+ENSEMBLE_RF_WEIGHT = 0.4
+PREDICTION_HORIZON_SHORT = 7
+PREDICTION_HORIZON_LONG = 30
+MIN_OHLCV_ROWS_FOR_ANALYSIS = 320
+
+MODEL_FEATURES = [
+    'RSI', 'MACD_Pct', 'MACD_Signal_Pct',
+    'Price_to_SMA10', 'Price_to_SMA50', 'Price_to_SMA200',
+    'BB_Position', 'BB_Width', 'ATR_Pct',
+    'Stoch_K', 'Stoch_D', 'ADX', 'Volume_Ratio',
+    'Momentum', 'ROC', 'Price_Change', 'Price_Change_5', 'Volatility_Ratio',
+    'Price_vs_Resistance', 'Price_vs_Support', 'Williams_R', 'Price_Position',
+    'Return_1d', 'Return_3d', 'Return_5d', 'Return_20d',
+    'Trend_Strength', 'Long_Trend', 'Distance_from_BB_Mid',
+    'OBV_Change', 'Body_Size', 'Upper_Shadow', 'Lower_Shadow',
+]
 
 
-# --- ENHANCED STOCK DATA FETCHER WITH RETRY ---
-def fetch_stock_data(ticker: str, max_retries: int = 3):
-    """Fetch stock data with retry logic, multiple exchanges, and Google Finance fallback"""
-    
-    # First try yfinance
-    for attempt in range(max_retries):
+def validate_price_history(hist: Optional[pd.DataFrame]) -> pd.DataFrame:
+    """Validate OHLCV DataFrame, removing invalid/non-positive price rows."""
+    required_cols = {'Open', 'High', 'Low', 'Close', 'Volume'}
+    if hist is None or not isinstance(hist, pd.DataFrame) or hist.empty:
+        return pd.DataFrame()
+    if not required_cols.issubset(set(hist.columns)):
+        return pd.DataFrame()
+
+    df = hist.copy()
+    for col in ['Open', 'High', 'Low', 'Close', 'Volume']:
+        df[col] = pd.to_numeric(df[col], errors='coerce')
+
+    df = df.replace([np.inf, -np.inf], np.nan)
+    df = df.dropna(subset=['Open', 'High', 'Low', 'Close'])
+    df = df[(df['Close'] > 0) & (df['Open'] > 0) & (df['High'] > 0) & (df['Low'] > 0)]
+    df['Volume'] = df['Volume'].fillna(0.0).clip(lower=0.0)
+    df = df.sort_index()
+    return df
+
+
+def build_feature_frame(hist: pd.DataFrame) -> pd.DataFrame:
+    """Build stationary technical indicators and corrected OBV from validated OHLCV data."""
+    df = hist.copy()
+    close = df['Close'].astype(float)
+    high = df['High'].astype(float)
+    low = df['Low'].astype(float)
+    open_p = df['Open'].astype(float)
+    volume = df['Volume'].astype(float)
+
+    # Moving Averages
+    df['SMA_10'] = close.rolling(window=10).mean()
+    df['SMA_50'] = close.rolling(window=50).mean()
+    df['SMA_200'] = close.rolling(window=200).mean()
+
+    # Relative ratios to moving averages (stationary)
+    df['Price_to_SMA10'] = (close / df['SMA_10']) - 1.0
+    df['Price_to_SMA50'] = (close / df['SMA_50']) - 1.0
+    df['Price_to_SMA200'] = (close / df['SMA_200']) - 1.0
+
+    # RSI (safe division when loss == 0)
+    delta = close.diff()
+    gain = delta.where(delta > 0, 0.0).rolling(window=14).mean()
+    loss = (-delta.where(delta < 0, 0.0)).rolling(window=14).mean()
+    rs = gain / loss.replace(0.0, np.nan)
+    df['RSI'] = np.where(
+        loss == 0,
+        np.where(gain > 0, 100.0, 50.0),
+        100.0 - (100.0 / (1.0 + rs)),
+    )
+
+    # MACD (both raw for display and normalized % for ML)
+    ema_12 = close.ewm(span=12, adjust=False).mean()
+    ema_26 = close.ewm(span=26, adjust=False).mean()
+    df['MACD'] = ema_12 - ema_26
+    df['MACD_Signal'] = df['MACD'].ewm(span=9, adjust=False).mean()
+    df['MACD_Pct'] = df['MACD'] / close
+    df['MACD_Signal_Pct'] = df['MACD_Signal'] / close
+
+    # Bollinger Bands
+    df['BB_Mid'] = close.rolling(window=20).mean()
+    df['BB_Std'] = close.rolling(window=20).std()
+    df['BB_Up'] = df['BB_Mid'] + (2.0 * df['BB_Std'])
+    df['BB_Low'] = df['BB_Mid'] - (2.0 * df['BB_Std'])
+    bb_range = (df['BB_Up'] - df['BB_Low']).replace(0.0, np.nan)
+    df['BB_Position'] = ((close - df['BB_Low']) / bb_range).fillna(0.5)
+    df['BB_Width'] = (df['BB_Up'] - df['BB_Low']) / close
+    df['Distance_from_BB_Mid'] = (close - df['BB_Mid']) / close * 100.0
+
+    # ATR
+    high_low = high - low
+    high_close = (high - close.shift(1)).abs()
+    low_close = (low - close.shift(1)).abs()
+    true_range = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+    df['ATR'] = true_range.rolling(14).mean()
+    df['ATR_Pct'] = df['ATR'] / close
+
+    # Stochastic Oscillator & Williams %R (safe when range == 0)
+    low_14 = low.rolling(window=14).min()
+    high_14 = high.rolling(window=14).max()
+    range_14 = (high_14 - low_14).replace(0.0, np.nan)
+    df['Stoch_K'] = (100.0 * ((close - low_14) / range_14)).fillna(50.0)
+    df['Stoch_D'] = df['Stoch_K'].rolling(window=3).mean()
+    df['Williams_R'] = (((high_14 - close) / range_14) * -100.0).fillna(-50.0)
+    df['Price_Position'] = (100.0 * ((close - low_14) / range_14)).fillna(50.0)
+
+    # ADX (safe division)
+    plus_dm = high.diff().clip(lower=0.0)
+    minus_dm = (-low.diff()).clip(lower=0.0)
+    atr_safe = df['ATR'].replace(0.0, np.nan)
+    plus_di = 100.0 * (plus_dm.rolling(14).mean() / atr_safe)
+    minus_di = 100.0 * (minus_dm.rolling(14).mean() / atr_safe)
+    di_sum = (plus_di + minus_di).replace(0.0, np.nan)
+    dx = (100.0 * (plus_di - minus_di).abs() / di_sum).fillna(0.0)
+    df['ADX'] = dx.rolling(14).mean()
+
+    # Volume indicators (safe when volume SMA == 0)
+    df['Volume_SMA'] = volume.rolling(window=20).mean()
+    df['Volume_Ratio'] = np.where(df['Volume_SMA'] > 0, volume / df['Volume_SMA'], 1.0)
+
+    # Corrected On-Balance Volume (+vol on up, -vol on down, 0 on flat)
+    df['OBV'] = compute_obv(close, volume)
+    obv_prev = df['OBV'].shift(5)
+    df['OBV_Change'] = np.where(
+        obv_prev.abs() > 0,
+        (df['OBV'] - obv_prev) / obv_prev.abs(),
+        0.0,
+    )
+
+    # Returns & momentum
+    df['Return_1d'] = close.pct_change(1)
+    df['Return_3d'] = close.pct_change(3)
+    df['Return_5d'] = close.pct_change(5)
+    df['Return_20d'] = close.pct_change(20)
+    df['Momentum'] = close.pct_change(10)
+    df['ROC'] = df['Momentum'] * 100.0
+    df['Price_Change'] = df['Return_1d']
+    df['Price_Change_5'] = df['Return_5d']
+
+    # Volatility & support/resistance
+    df['Volatility'] = close.rolling(20).std()
+    df['Volatility_Ratio'] = df['Volatility'] / close
+    df['Resistance'] = high.rolling(20).max()
+    df['Support'] = low.rolling(20).min()
+    df['Price_vs_Resistance'] = (close - df['Resistance']) / df['Resistance']
+    df['Price_vs_Support'] = (close - df['Support']) / df['Support']
+
+    # Trend strength
+    df['Trend_Strength'] = (close - df['SMA_50']) / df['SMA_50'] * 100.0
+    df['Long_Trend'] = (df['SMA_50'] - df['SMA_200']) / df['SMA_200'] * 100.0
+
+    # Candlestick features
+    df['Body_Size'] = (close - open_p).abs() / close * 100.0
+    df['Upper_Shadow'] = (high - df[['Close', 'Open']].max(axis=1)) / close * 100.0
+    df['Lower_Shadow'] = (df[['Close', 'Open']].min(axis=1) - low) / close * 100.0
+
+    # Forward simple return targets (stationary, scale-invariant)
+    df['Target_7D_Ret'] = (close.shift(-PREDICTION_HORIZON_SHORT) - close) / close
+    df['Target_30D_Ret'] = (close.shift(-PREDICTION_HORIZON_LONG) - close) / close
+
+    df = df.replace([np.inf, -np.inf], np.nan)
+    return df
+
+
+def purged_chronological_split(
+    n_samples: int,
+    purge_gap: int,
+    train_ratio: float = 0.70,
+    val_ratio: float = 0.15,
+) -> Dict[str, slice]:
+    """
+    Create chronological train / validation / test slices with purge gaps of `purge_gap`
+    rows between splits so overlapping H-day forward return labels never leak across boundaries.
+    Allocates proportions from `usable = n_samples - 2 * purge_gap` so the test split is not
+    starved by the purge gaps.
+    """
+    if purge_gap < 0:
+        raise ValueError("purge_gap must be non-negative")
+    usable = n_samples - (2 * purge_gap)
+    if usable <= 0:
+        raise ValueError(
+            f"Insufficient samples ({n_samples}) for purged split with purge_gap={purge_gap}."
+        )
+    train_end = int(usable * train_ratio)
+    val_size = int(usable * val_ratio)
+    val_start = train_end + purge_gap
+    val_end = val_start + val_size
+    test_start = val_end + purge_gap
+    test_size = n_samples - test_start
+
+    if train_end < 60 or val_size < 20 or test_size < 20:
+        raise ValueError(
+            f"Insufficient samples ({n_samples}) for purged split with purge_gap={purge_gap}."
+        )
+
+    return {
+        'train': slice(0, train_end),
+        'val': slice(val_start, val_end),
+        'test': slice(test_start, n_samples),
+    }
+
+
+def _predict_ensemble(model_bundle, X: pd.DataFrame) -> np.ndarray:
+    """Apply the exact same ensemble weights for test evaluation and live prediction."""
+    if isinstance(model_bundle, dict) and model_bundle.get('ensemble'):
+        xgb_pred = model_bundle['xgb'].predict(X)
+        rf_pred = model_bundle['rf'].predict(X)
+        return (ENSEMBLE_XGB_WEIGHT * xgb_pred) + (ENSEMBLE_RF_WEIGHT * rf_pred)
+    return model_bundle.predict(X)
+
+
+def train_and_evaluate_return_model(
+    df: pd.DataFrame,
+    feature_cols: List[str],
+    horizon_days: int,
+    target_col: str,
+    current_features: pd.DataFrame,
+) -> Dict:
+    """
+    Train XGBoost + RandomForest (or RF fallback) on forward return target using a
+    purged chronological train/val/test split. `X_test` is NEVER used for early stopping,
+    and out-of-sample directional accuracy is NEVER clamped.
+    """
+    valid = df.dropna(subset=feature_cols + [target_col])
+    splits = purged_chronological_split(len(valid), purge_gap=horizon_days)
+
+    X = valid[feature_cols]
+    y = valid[target_col]
+
+    X_train, y_train = X.iloc[splits['train']], y.iloc[splits['train']]
+    X_val, y_val = X.iloc[splits['val']], y.iloc[splits['val']]
+    X_test, y_test = X.iloc[splits['test']], y.iloc[splits['test']]
+
+    model_bundle = None
+    used_model = "RandomForest"
+
+    if XGBOOST_AVAILABLE:
         try:
-            stock = yf.Ticker(ticker)
-            hist = stock.history(period="5y")
-            
-            if hist is not None and len(hist) >= 50:
-                return stock, hist
-            
-            # Try alternative exchange suffixes
-            if ticker.endswith('.NS'):
-                alt_ticker = ticker.replace('.NS', '.BO')
-            elif ticker.endswith('.BO'):
-                alt_ticker = ticker.replace('.BO', '.NS')
-            else:
-                break
-            
-            logger.info(f"Trying alternative exchange: {alt_ticker}")
-            stock = yf.Ticker(alt_ticker)
-            hist = stock.history(period="5y")
-            
-            if hist is not None and len(hist) >= 50:
-                return stock, hist
-            
-        except Exception as e:
-            logger.warning(f"yfinance attempt {attempt + 1} failed for {ticker}: {str(e)}")
-            if attempt < max_retries - 1:
-                time.sleep(1)
-            continue
-    
-    # yfinance failed - try Google Finance fallback
-    logger.info(f"yfinance failed for {ticker}, trying Google Finance fallback...")
-    stock, hist = fetch_from_google_finance(ticker)
-    if stock is not None and hist is not None:
-        return stock, hist
-    
-    return None, None
+            xgb_model = XGBRegressor(
+                n_estimators=400,
+                learning_rate=0.03,
+                max_depth=4,
+                subsample=0.8,
+                colsample_bytree=0.8,
+                min_child_weight=5,
+                reg_alpha=0.1,
+                reg_lambda=1.0,
+                n_jobs=-1,
+                random_state=42,
+                tree_method='hist',
+                early_stopping_rounds=30,
+            )
+            # Early stopping uses VALIDATION set only — never held-out test set!
+            xgb_model.fit(X_train, y_train, eval_set=[(X_val, y_val)], verbose=False)
+
+            rf_model = RandomForestRegressor(
+                n_estimators=300,
+                max_depth=10,
+                min_samples_split=6,
+                min_samples_leaf=5,
+                random_state=42,
+                n_jobs=-1,
+            )
+            rf_model.fit(X_train, y_train)
+
+            model_bundle = {'xgb': xgb_model, 'rf': rf_model, 'ensemble': True}
+            used_model = "Ensemble (XGBoost+RF)"
+        except Exception as exc:
+            logger.warning(f"Ensemble training failed for {horizon_days}D horizon: {exc}")
+            model_bundle = None
+
+    if model_bundle is None:
+        rf_model = RandomForestRegressor(
+            n_estimators=400,
+            max_depth=10,
+            min_samples_split=6,
+            min_samples_leaf=5,
+            random_state=42,
+            n_jobs=-1,
+        )
+        rf_model.fit(X_train, y_train)
+        model_bundle = rf_model
+        used_model = "RandomForest"
+
+    # Held-out out-of-sample evaluation (single shared ensemble weight function)
+    pred_test = _predict_ensemble(model_bundle, X_test)
+    actual_vals = y_test.to_numpy(dtype=float)
+
+    actual_dir = (actual_vals > 0).astype(int)
+    pred_dir = (pred_test > 0).astype(int)
+    directional_accuracy = float((actual_dir == pred_dir).mean() * 100.0)
+    baseline_up_rate = float(actual_dir.mean() * 100.0)
+
+    mae_ret = float(mean_absolute_error(actual_vals, pred_test))
+    rmse_ret = float(np.sqrt(np.mean((actual_vals - pred_test) ** 2)))
+    r2 = float(r2_score(actual_vals, pred_test)) if len(actual_vals) > 1 and np.std(actual_vals) > 0 else 0.0
+    residual_std = float(np.std(actual_vals - pred_test))
+
+    # Live forward return prediction using the exact same ensemble weights
+    pred_return = float(_predict_ensemble(model_bundle, current_features)[0])
+
+    # Honest confidence bucket based on actual out-of-sample directional accuracy
+    if directional_accuracy >= 65.0 and len(X_test) >= 50:
+        confidence_label = "HIGH"
+    elif directional_accuracy >= 52.0:
+        confidence_label = "MEDIUM"
+    else:
+        confidence_label = "LOW"
+
+    weights_used = (
+        {"xgboost": ENSEMBLE_XGB_WEIGHT, "random_forest": ENSEMBLE_RF_WEIGHT}
+        if isinstance(model_bundle, dict) and model_bundle.get('ensemble')
+        else {"random_forest": 1.0}
+    )
+
+    return {
+        "predicted_return": pred_return,
+        "residual_std": residual_std,
+        "directional_accuracy": directional_accuracy,
+        "confidence_label": confidence_label,
+        "model_type": used_model,
+        "weights": weights_used,
+        "metrics": {
+            "directional_accuracy_pct": round(directional_accuracy, 2),
+            "baseline_up_rate_pct": round(baseline_up_rate, 2),
+            "mae_return_pct": round(mae_ret * 100.0, 2),
+            "rmse_return_pct": round(rmse_ret * 100.0, 2),
+            "r2": round(r2, 4) if math.isfinite(r2) else None,
+            "train_samples": int(len(X_train)),
+            "val_samples": int(len(X_val)),
+            "test_samples": int(len(X_test)),
+            "purge_gap_days": int(horizon_days),
+        },
+    }
+
+
+# --- REAL STOCK DATA FETCHER (NO SYNTHETIC FALLBACK) ---
+def fetch_stock_data_with_status(ticker: str, max_retries: int = 3):
+    """
+    Fetch real historical stock data from yfinance with retries and .NS/.BO suffix fallback.
+    Never fabricates synthetic or random-walk prices.
+
+    Returns:
+        (stock, hist_df, status, message) where status is 'ok', 'insufficient_data', or 'unavailable'.
+    """
+    last_error = None
+    candidates = [ticker]
+    if ticker.endswith('.NS'):
+        candidates.append(ticker.replace('.NS', '.BO'))
+    elif ticker.endswith('.BO'):
+        candidates.append(ticker.replace('.BO', '.NS'))
+
+    for attempt in range(max_retries):
+        had_provider_error = False
+        for candidate in candidates:
+            try:
+                stock = yf.Ticker(candidate)
+                hist = stock.history(period="5y")
+                validated = validate_price_history(hist)
+                if not validated.empty and len(validated) >= 50:
+                    return stock, validated, "ok", None
+                if candidate != ticker:
+                    logger.info(f"Tried alternative exchange {candidate}: insufficient valid rows ({len(validated)})")
+            except Exception as e:
+                had_provider_error = True
+                last_error = str(e)
+                logger.warning(f"yfinance attempt {attempt + 1} failed for {candidate}: {last_error}")
+
+        if not had_provider_error:
+            return None, None, "insufficient_data", (
+                f"Insufficient real historical market data for {ticker}. "
+                "Symbol may be invalid, delisted, or too newly listed."
+            )
+        if attempt < max_retries - 1:
+            time.sleep(1)
+
+    return None, None, "unavailable", (
+        f"Real market data provider is currently unavailable for {ticker}. Please try again later."
+    )
+
+
+def fetch_stock_data(ticker: str, max_retries: int = 3):
+    """Backward-compatible wrapper returning (stock, hist) from real market data only."""
+    stock, hist, _status, _msg = fetch_stock_data_with_status(ticker, max_retries=max_retries)
+    return stock, hist
 
 
 # --- CORE LOGIC ---
 def run_analysis_logic(ticker: str, buy_price: float):
+    buy_price_val = _safe_finite_float(buy_price)
+    if buy_price_val is None or buy_price_val < 0:
+        return {"status": "invalid_data", "error": "buy_price must be a finite non-negative number."}
+
     # Check cache first
-    cached_result = get_cached_analysis(ticker, buy_price)
+    cached_result = get_cached_analysis(ticker, buy_price_val)
     if cached_result:
         return cached_result
-    
+
     try:
         logger.info(f"Analyzing {ticker}...")
-        
-        # Fetch data with retry logic
-        stock, hist = fetch_stock_data(ticker)
-        
-        if stock is None or hist is None or len(hist) < 50:
-            # Try without exchange suffix
-            base_ticker = ticker.replace('.NS', '').replace('.BO', '')
-            if base_ticker != ticker:
-                logger.info(f"Trying base ticker: {base_ticker}")
-                stock, hist = fetch_stock_data(base_ticker + '.NS')
-            
-            if stock is None or hist is None or len(hist) < 50:
-                return {"error": f"Insufficient data for {ticker}. Symbol may be incorrect or stock may be delisted."}
-        
-        info = stock.info
-        if info is None:
-            return {"error": f"Unable to fetch stock information for {ticker}. The ticker may be invalid or temporarily unavailable."}
-        df = hist.copy()
-        
-        # Handle Search Case
-        curr_price = df['Close'].iloc[-1]
-        if buy_price == 0:
-            buy_price = curr_price
 
-        # --- A. FEATURE ENGINEERING (ALL INDICATORS) ---
-        
-        # 1. Moving Averages
-        df['SMA_10'] = df['Close'].rolling(window=10).mean()
-        df['SMA_50'] = df['Close'].rolling(window=50).mean()
-        df['SMA_200'] = df['Close'].rolling(window=200).mean()
-        
-        # 2. RSI (Relative Strength Index)
-        delta = df['Close'].diff()
-        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-        rs = gain / loss
-        df['RSI'] = 100 - (100 / (1 + rs))
-        
-        # 3. MACD (Moving Average Convergence Divergence)
-        ema_12 = df['Close'].ewm(span=12, adjust=False).mean()
-        ema_26 = df['Close'].ewm(span=26, adjust=False).mean()
-        df['MACD'] = ema_12 - ema_26
-        df['MACD_Signal'] = df['MACD'].ewm(span=9, adjust=False).mean()
-        
-        # 4. Bollinger Bands
-        df['BB_Mid'] = df['Close'].rolling(window=20).mean()
-        df['BB_Std'] = df['Close'].rolling(window=20).std()
-        df['BB_Up'] = df['BB_Mid'] + (2 * df['BB_Std'])
-        df['BB_Low'] = df['BB_Mid'] - (2 * df['BB_Std'])
-        
-        # 5. ATR (Average True Range) - Volatility
-        high_low = df['High'] - df['Low']
-        high_close = np.abs(df['High'] - df['Close'].shift())
-        low_close = np.abs(df['Low'] - df['Close'].shift())
-        ranges = pd.concat([high_low, high_close, low_close], axis=1)
-        true_range = np.max(ranges, axis=1)
-        df['ATR'] = true_range.rolling(14).mean()
-        
-        # 6. Stochastic Oscillator
-        low_14 = df['Low'].rolling(window=14).min()
-        high_14 = df['High'].rolling(window=14).max()
-        df['Stoch_K'] = 100 * ((df['Close'] - low_14) / (high_14 - low_14))
-        df['Stoch_D'] = df['Stoch_K'].rolling(window=3).mean()
-        
-        # 7. ADX (Average Directional Index) - Trend Strength
-        plus_dm = df['High'].diff()
-        minus_dm = -df['Low'].diff()
-        plus_dm[plus_dm < 0] = 0
-        minus_dm[minus_dm < 0] = 0
-        tr = true_range
-        atr_14 = tr.rolling(14).mean()
-        plus_di = 100 * (plus_dm.rolling(14).mean() / atr_14)
-        minus_di = 100 * (minus_dm.rolling(14).mean() / atr_14)
-        dx = 100 * np.abs(plus_di - minus_di) / (plus_di + minus_di)
-        df['ADX'] = dx.rolling(14).mean()
-        
-        # 8. Volume indicators
-        df['Volume_SMA'] = df['Volume'].rolling(window=20).mean()
-        df['Volume_Ratio'] = df['Volume'] / df['Volume_SMA']
-        
-        # 9. Price momentum
-        df['Momentum'] = df['Close'].pct_change(10)
-        df['ROC'] = ((df['Close'] - df['Close'].shift(10)) / df['Close'].shift(10)) * 100
+        # Fetch REAL market data (no synthetic/random-walk fallback)
+        stock, hist, fetch_status, fetch_msg = fetch_stock_data_with_status(ticker)
 
-        df.dropna(inplace=True)
+        if stock is None or hist is None or fetch_status != "ok":
+            return {
+                "status": fetch_status if fetch_status != "ok" else "insufficient_data",
+                "error": fetch_msg or f"Insufficient real historical data for {ticker}.",
+            }
 
-        # --- B. AI PREDICTION SETUP (MULTIPLE HORIZONS) ---
-        prediction_days_7 = 7
-        prediction_days_30 = 30
-        df['Target_7D'] = df['Close'].shift(-prediction_days_7)
-        df['Target_30D'] = df['Close'].shift(-prediction_days_30)
-        
-        # Enhanced feature set with more indicators
-        # Price-based features
-        df['Price_Change'] = df['Close'].pct_change()
-        df['Price_Change_5'] = df['Close'].pct_change(5)
-        df['Price_Change_10'] = df['Close'].pct_change(10)
-        
-        # Volatility features
-        df['Volatility'] = df['Close'].rolling(20).std()
-        df['Volatility_Ratio'] = df['Volatility'] / df['Close']
-        
-        # Support/Resistance levels
-        df['Resistance'] = df['High'].rolling(20).max()
-        df['Support'] = df['Low'].rolling(20).min()
-        df['Price_vs_Resistance'] = (df['Close'] - df['Resistance']) / df['Resistance']
-        df['Price_vs_Support'] = (df['Close'] - df['Support']) / df['Support']
-        
-        # Additional momentum
-        df['Williams_R'] = ((df['High'].rolling(14).max() - df['Close']) / 
-                           (df['High'].rolling(14).max() - df['Low'].rolling(14).min())) * -100
-        
-        # Price position in range
-        df['Price_Position'] = ((df['Close'] - df['Low'].rolling(14).min()) / 
-                               (df['High'].rolling(14).max() - df['Low'].rolling(14).min())) * 100
-        
-        # NEW: More powerful features for better accuracy
-        # Lagged returns (historical patterns)
-        df['Return_1d'] = df['Close'].pct_change(1)
-        df['Return_3d'] = df['Close'].pct_change(3)
-        df['Return_5d'] = df['Close'].pct_change(5)
-        df['Return_20d'] = df['Close'].pct_change(20)
-        
-        # Trend strength indicators
-        df['Trend_Strength'] = (df['Close'] - df['SMA_50']) / df['SMA_50'] * 100
-        df['Long_Trend'] = (df['SMA_50'] - df['SMA_200']) / df['SMA_200'] * 100
-        
-        # Mean reversion signals
-        df['Distance_from_BB_Mid'] = (df['Close'] - (df['BB_Up'] + df['BB_Low'])/2) / df['Close'] * 100
-        df['BB_Width'] = (df['BB_Up'] - df['BB_Low']) / df['Close'] * 100
-        
-        # Volume-price relationship
-        df['Volume_Price_Trend'] = df['Volume'] * df['Return_1d']
-        df['OBV'] = (df['Volume'] * ((df['Close'] - df['Close'].shift(1)) > 0).astype(int)).cumsum()
-        df['OBV_Change'] = df['OBV'].pct_change(5)
-        
-        # Candlestick patterns (simplified)
-        df['Body_Size'] = abs(df['Close'] - df['Open']) / df['Close'] * 100
-        df['Upper_Shadow'] = (df['High'] - df[['Close', 'Open']].max(axis=1)) / df['Close'] * 100
-        df['Lower_Shadow'] = (df[['Close', 'Open']].min(axis=1) - df['Low']) / df['Close'] * 100
-        
-        # Enhanced feature set with new features
-        features = ['Close', 'Volume', 'RSI', 'MACD', 'MACD_Signal', 'SMA_50', 'SMA_200', 
-                   'BB_Up', 'BB_Low', 'ATR', 'Stoch_K', 'Stoch_D', 'ADX', 'Volume_Ratio', 
-                   'Momentum', 'ROC', 'Price_Change', 'Price_Change_5', 'Volatility_Ratio',
-                   'Price_vs_Resistance', 'Price_vs_Support', 'Williams_R', 'Price_Position',
-                   'Return_1d', 'Return_3d', 'Return_5d', 'Return_20d',
-                   'Trend_Strength', 'Long_Trend', 'Distance_from_BB_Mid', 'BB_Width',
-                   'OBV_Change', 'Body_Size', 'Upper_Shadow', 'Lower_Shadow']
-        
-        data_valid = df.dropna()
+        try:
+            info = stock.info
+        except Exception as exc:
+            logger.warning(f"Failed to fetch info for {ticker}: {exc}")
+            info = {}
+        if not isinstance(info, dict):
+            info = {}
 
-        # Newly listed stocks: SMA_200 + 30D forward target need ~230 trading days
-        # before any row survives dropna(). Bail out cleanly instead of crashing
-        # model training on an empty/tiny dataset.
-        if len(data_valid) < 60:
-            return {"error": f"Insufficient history for {ticker}: only {len(df)} trading days available. "
-                             f"ML analysis needs at least ~1 year of data — newly listed stocks can't be analyzed yet."}
+        df = validate_price_history(hist)
+        if len(df) < MIN_OHLCV_ROWS_FOR_ANALYSIS:
+            return {
+                "status": "insufficient_data",
+                "error": (
+                    f"Insufficient real price history for {ticker}: {len(df)} valid trading days available. "
+                    f"Return-based ML evaluation with purged train/validation/test splits requires at least "
+                    f"{MIN_OHLCV_ROWS_FOR_ANALYSIS} trading days."
+                ),
+            }
 
-        X = data_valid[features]
-        y_7d = data_valid['Target_7D']
-        y_30d = data_valid['Target_30D']
+        curr_price = _safe_finite_float(df['Close'].iloc[-1])
+        if curr_price is None or curr_price <= 0:
+            return {
+                "status": "invalid_data",
+                "error": f"Invalid latest closing price for {ticker}.",
+            }
 
-        # Train/Test Split
-        train_size = int(len(X) * 0.85)
-        X_train, X_test = X.iloc[:train_size], X.iloc[train_size:]
-        y_train_7d, y_test_7d = y_7d.iloc[:train_size], y_7d.iloc[train_size:]
-        y_train_30d, y_test_30d = y_30d.iloc[:train_size], y_30d.iloc[train_size:]
-        
-        # --- C. ENSEMBLE MODEL TRAINING (7D & 30D) ---
-        model_7d = None
-        model_30d = None
-        used_model = "RandomForest"
-        accuracy_7d = 0
-        accuracy_30d = 0
-        
-        # Try ensemble approach: XGBoost + RandomForest
-        if XGBOOST_AVAILABLE:
-            try:
-                # Primary model: XGBoost with OPTIMIZED parameters for maximum accuracy
-                xgb_7d = XGBRegressor(
-                    n_estimators=1000, learning_rate=0.02, max_depth=8, 
-                    subsample=0.85, colsample_bytree=0.85, min_child_weight=2,
-                    gamma=0.05, reg_alpha=0.05, reg_lambda=0.5,
-                    n_jobs=-1, random_state=42, tree_method='hist',
-                    early_stopping_rounds=50
-                )
-                xgb_30d = XGBRegressor(
-                    n_estimators=1000, learning_rate=0.02, max_depth=8,
-                    subsample=0.85, colsample_bytree=0.85, min_child_weight=2,
-                    gamma=0.05, reg_alpha=0.05, reg_lambda=0.5,
-                    n_jobs=-1, random_state=42, tree_method='hist',
-                    early_stopping_rounds=50
-                )
-                
-                xgb_7d.fit(X_train, y_train_7d, eval_set=[(X_test, y_test_7d)], verbose=False)
-                xgb_30d.fit(X_train, y_train_30d, eval_set=[(X_test, y_test_30d)], verbose=False)
-                
-                # Secondary model: Random Forest with more trees for ensemble
-                rf_7d = RandomForestRegressor(n_estimators=600, max_depth=20, min_samples_split=3, 
-                                             min_samples_leaf=1, random_state=42, n_jobs=-1)
-                rf_30d = RandomForestRegressor(n_estimators=600, max_depth=20, min_samples_split=3,
-                                             min_samples_leaf=1, random_state=42, n_jobs=-1)
-                
-                rf_7d.fit(X_train, y_train_7d)
-                rf_30d.fit(X_train, y_train_30d)
-                
-                # Create ensemble predictions (weighted average: 60% XGBoost, 40% RF for stability)
-                pred_7d_test_xgb = xgb_7d.predict(X_test)
-                pred_7d_test_rf = rf_7d.predict(X_test)
-                pred_7d_test = 0.6 * pred_7d_test_xgb + 0.4 * pred_7d_test_rf
-                
-                pred_30d_test_xgb = xgb_30d.predict(X_test)
-                pred_30d_test_rf = rf_30d.predict(X_test)
-                pred_30d_test = 0.6 * pred_30d_test_xgb + 0.4 * pred_30d_test_rf
-                
-                # Store ensemble models
-                model_7d = {'xgb': xgb_7d, 'rf': rf_7d, 'ensemble': True}
-                model_30d = {'xgb': xgb_30d, 'rf': rf_30d, 'ensemble': True}
-                used_model = "Ensemble (XGBoost+RF)"
-                
-            except Exception as e:
-                logger.error(f"Ensemble training failed: {e}")
-                model_7d = None
-                model_30d = None
-        
-        if model_7d is None:
-            # Fallback to robust Random Forest with more trees
-            model_7d = RandomForestRegressor(n_estimators=800, max_depth=20, min_samples_split=3,
-                                            min_samples_leaf=1, random_state=42, n_jobs=-1)
-            model_30d = RandomForestRegressor(n_estimators=800, max_depth=20, min_samples_split=3,
-                                            min_samples_leaf=1, random_state=42, n_jobs=-1)
-            model_7d.fit(X_train, y_train_7d)
-            model_30d.fit(X_train, y_train_30d)
-            used_model = "RandomForest+"
-            
-            pred_7d_test = model_7d.predict(X_test)
-            pred_30d_test = model_30d.predict(X_test)
-        
-        # Calculate model accuracy - use DIRECTIONAL accuracy (more meaningful)
-        # Directional accuracy = % of times model correctly predicted up/down
-        actual_direction_7d = (y_test_7d.values > X_test['Close'].values).astype(int)
-        pred_direction_7d = (pred_7d_test > X_test['Close'].values).astype(int)
-        directional_accuracy_7d = (actual_direction_7d == pred_direction_7d).mean() * 100
-        
-        actual_direction_30d = (y_test_30d.values > X_test['Close'].values).astype(int)
-        pred_direction_30d = (pred_30d_test > X_test['Close'].values).astype(int)
-        directional_accuracy_30d = (actual_direction_30d == pred_direction_30d).mean() * 100
-        
-        # Also calculate MAE for reference
-        mae_7d = mean_absolute_error(y_test_7d, pred_7d_test)
-        mae_30d = mean_absolute_error(y_test_30d, pred_30d_test)
-        
-        # Use directional accuracy as primary (more intuitive for users)
-        accuracy_7d = max(50, min(95, directional_accuracy_7d))  # Clamp between 50-95%
-        accuracy_30d = max(50, min(95, directional_accuracy_30d))
-        
-        # Calculate prediction confidence intervals (standard deviation of residuals)
-        residuals_7d = y_test_7d - pred_7d_test
-        residuals_30d = y_test_30d - pred_30d_test
-        std_7d = np.std(residuals_7d) if len(residuals_7d) > 0 else curr_price * 0.05
-        std_30d = np.std(residuals_30d) if len(residuals_30d) > 0 else curr_price * 0.10
-            
-        # --- D. FUTURE PREDICTION WITH ENSEMBLE ---
-        current_features = df[features].iloc[[-1]]
-        
-        if isinstance(model_7d, dict) and model_7d.get('ensemble'):
-            # Ensemble prediction
-            pred_7d_xgb = model_7d['xgb'].predict(current_features)[0]
-            pred_7d_rf = model_7d['rf'].predict(current_features)[0]
-            pred_price_7d = 0.7 * pred_7d_xgb + 0.3 * pred_7d_rf
-            
-            pred_30d_xgb = model_30d['xgb'].predict(current_features)[0]
-            pred_30d_rf = model_30d['rf'].predict(current_features)[0]
-            pred_price_30d = 0.7 * pred_30d_xgb + 0.3 * pred_30d_rf
-        else:
-            pred_price_7d = model_7d.predict(current_features)[0]
-            pred_price_30d = model_30d.predict(current_features)[0]
-        
-        # Add confidence intervals
-        pred_price_7d_upper = pred_price_7d + (1.96 * std_7d)
-        pred_price_7d_lower = pred_price_7d - (1.96 * std_7d)
-        pred_price_30d_upper = pred_price_30d + (1.96 * std_30d)
-        pred_price_30d_lower = pred_price_30d - (1.96 * std_30d)
-        
-        upside_pct_7d = ((pred_price_7d - curr_price) / curr_price) * 100
-        upside_pct_30d = ((pred_price_30d - curr_price) / curr_price) * 100
+        buy_price = buy_price_val if buy_price_val > 0 else curr_price
+
+        # --- A. FEATURE ENGINEERING (STATIONARY FEATURES + CORRECTED OBV) ---
+        df = build_feature_frame(df)
+
+        # Validate latest row has all finite ML features
+        latest_features = df[MODEL_FEATURES].iloc[[-1]]
+        if latest_features.isna().any(axis=None):
+            return {
+                "status": "insufficient_data",
+                "error": f"Insufficient valid indicator history for {ticker} to compute ML features.",
+            }
+
+        # --- B & C. RETURN-BASED ENSEMBLE TRAINING (PURGED CHRONOLOGICAL SPLITS) ---
+        try:
+            res_7d = train_and_evaluate_return_model(
+                df=df,
+                feature_cols=MODEL_FEATURES,
+                horizon_days=PREDICTION_HORIZON_SHORT,
+                target_col='Target_7D_Ret',
+                current_features=latest_features,
+            )
+            res_30d = train_and_evaluate_return_model(
+                df=df,
+                feature_cols=MODEL_FEATURES,
+                horizon_days=PREDICTION_HORIZON_LONG,
+                target_col='Target_30D_Ret',
+                current_features=latest_features,
+            )
+        except ValueError as ve:
+            return {
+                "status": "insufficient_data",
+                "error": f"Insufficient history for {ticker} after purging overlapping targets: {ve}",
+            }
+
+        used_model = res_7d['model_type']
+        accuracy_7d = res_7d['directional_accuracy']
+        accuracy_30d = res_30d['directional_accuracy']
+
+        # --- D. RECONSTRUCT PRICE TARGETS & 95% INTERVALS FROM RETURN FORECASTS ---
+        pred_ret_7d = res_7d['predicted_return']
+        pred_ret_30d = res_30d['predicted_return']
+        std_ret_7d = res_7d['residual_std']
+        std_ret_30d = res_30d['residual_std']
+
+        pred_price_7d = max(0.0, curr_price * (1.0 + pred_ret_7d))
+        pred_price_30d = max(0.0, curr_price * (1.0 + pred_ret_30d))
+
+        pred_price_7d_upper = max(0.0, curr_price * (1.0 + pred_ret_7d + 1.96 * std_ret_7d))
+        pred_price_7d_lower = max(0.0, curr_price * (1.0 + pred_ret_7d - 1.96 * std_ret_7d))
+        pred_price_30d_upper = max(0.0, curr_price * (1.0 + pred_ret_30d + 1.96 * std_ret_30d))
+        pred_price_30d_lower = max(0.0, curr_price * (1.0 + pred_ret_30d - 1.96 * std_ret_30d))
+
+        upside_pct_7d = pred_ret_7d * 100.0
+        upside_pct_30d = pred_ret_30d * 100.0
+
+        # Use clean non-NaN tail for scoring/charting
+        df_plot_base = df.dropna(subset=['SMA_50', 'SMA_200', 'BB_Up', 'BB_Low', 'RSI', 'MACD', 'MACD_Signal', 'Stoch_K', 'ADX', 'Volume_Ratio'])
+        if df_plot_base.empty:
+            return {
+                "status": "insufficient_data",
+                "error": f"Insufficient technical indicator history for {ticker}.",
+            }
+        df = df_plot_base
 
         # --- E. SCORING SYSTEM ---
         score = 50
@@ -880,102 +1071,161 @@ def run_analysis_logic(ticker: str, buy_price: float):
             logger.error(f"Chart error: {e}")
             chart_b64 = ""
 
-        # --- G. FUNDAMENTALS (FULL DATA) ---
+        # --- G. FUNDAMENTALS (VERIFIED DEFINITIONS & SAFE MISSING-VALUE HANDLING) ---
+        try:
+            annual_financials = stock.financials
+        except Exception as exc:
+            logger.warning(f"Failed to fetch financials for {ticker}: {exc}")
+            annual_financials = pd.DataFrame()
+        try:
+            balance_sheet = stock.balance_sheet
+        except Exception as exc:
+            logger.warning(f"Failed to fetch balance sheet for {ticker}: {exc}")
+            balance_sheet = pd.DataFrame()
+
+        pe_val = _safe_finite_float(info.get('trailingPE'))
+        bv_val = _safe_finite_float(info.get('bookValue'))
+        hi52_val = _safe_finite_float(info.get('fiftyTwoWeekHigh'))
+        lo52_val = _safe_finite_float(info.get('fiftyTwoWeekLow'))
+        div_yield_pct = compute_dividend_yield_pct(info, curr_price)
+        roce_pct = compute_roce_pct(info, annual_financials, balance_sheet)
+        face_value = compute_face_value(info, balance_sheet)
+
         overview = {
             "Market Cap": fmt_cr(info.get('marketCap')),
             "Current Price": f"₹{curr_price:.2f}",
-            "High / Low": f"₹{info.get('fiftyTwoWeekHigh',0)} / ₹{info.get('fiftyTwoWeekLow',0)}",
-            "Stock P/E": f"{info.get('trailingPE',0):.2f}",
-            "Book Value": f"₹{info.get('bookValue',0):.2f}",
-            "Div Yield": fmt_pct(info.get('dividendYield')),
-            "ROCE": f"{info.get('returnOnAssets', 0)*100:.2f}%", 
+            "High / Low": (
+                f"₹{hi52_val:.2f} / ₹{lo52_val:.2f}"
+                if (hi52_val is not None and lo52_val is not None)
+                else "N/A"
+            ),
+            "Stock P/E": f"{pe_val:.2f}" if pe_val is not None else "N/A",
+            "Book Value": f"₹{bv_val:.2f}" if bv_val is not None else "N/A",
+            "Div Yield": fmt_pct_points(div_yield_pct),
+            "ROCE": fmt_pct_points(roce_pct),
+            "ROA": fmt_pct(info.get('returnOnAssets')),
             "ROE": fmt_pct(info.get('returnOnEquity')),
-            "Face Value": f"₹{info.get('regularMarketVolume', 10)/info.get('regularMarketVolume', 1):.0f}" if 'currency' in info else "₹10"
+            "Face Value": format_face_value(face_value, info.get('currency')),
         }
 
-        prom = info.get('heldPercentInsiders', 0) * 100
-        fiis = info.get('heldPercentInstitutions', 0) * 100
-        shareholding = {"Promoters": f"{prom:.2f}%", "FIIs/DIIs": f"{fiis:.2f}%", "Public": f"{100-(prom+fiis):.2f}%"}
-        
-        q_data = {}
+        prom_raw = _safe_finite_float(info.get('heldPercentInsiders'))
+        fiis_raw = _safe_finite_float(info.get('heldPercentInstitutions'))
+        if prom_raw is not None and fiis_raw is not None:
+            prom = prom_raw * 100.0
+            fiis = fiis_raw * 100.0
+            pub = max(0.0, 100.0 - (prom + fiis))
+            shareholding = {"Promoters": f"{prom:.2f}%", "FIIs/DIIs": f"{fiis:.2f}%", "Public": f"{pub:.2f}%"}
+        else:
+            shareholding = {
+                "Promoters": f"{prom_raw * 100.0:.2f}%" if prom_raw is not None else "N/A",
+                "FIIs/DIIs": f"{fiis_raw * 100.0:.2f}%" if fiis_raw is not None else "N/A",
+                "Public": "N/A",
+            }
+
+        q_data = {k: "-" for k in ["Sales", "Expenses", "Op. Profit", "OPM", "PBT", "Net Profit", "EPS"]}
         try:
             q = stock.quarterly_financials
-            if not q.empty:
+            if q is not None and not q.empty:
                 latest = q.iloc[:, 0]
-                sales = latest.get('Total Revenue', 0)
-                op = latest.get('Operating Income', 0)
+                sales = _safe_finite_float(latest.get('Total Revenue'))
+                op = _safe_finite_float(latest.get('Operating Income'))
+                expenses = _safe_finite_float(latest.get('Total Expenses'))
+                if expenses is None and sales is not None and op is not None:
+                    expenses = sales - op
+                eps = _safe_finite_float(latest.get('Basic EPS'))
                 q_data = {
-                    "Sales": fmt_cr(sales), "Expenses": fmt_cr(latest.get('Total Expenses', sales-op)),
-                    "Op. Profit": fmt_cr(op), "OPM": f"{(op/sales)*100:.1f}%" if sales>0 else "-",
-                    "PBT": fmt_cr(latest.get('Pretax Income')), "Net Profit": fmt_cr(latest.get('Net Income')), "EPS": f"₹{latest.get('Basic EPS', 0):.2f}"
+                    "Sales": fmt_cr(sales),
+                    "Expenses": fmt_cr(expenses),
+                    "Op. Profit": fmt_cr(op),
+                    "OPM": f"{(op / sales) * 100:.1f}%" if (op is not None and sales is not None and sales > 0) else "-",
+                    "PBT": fmt_cr(latest.get('Pretax Income')),
+                    "Net Profit": fmt_cr(latest.get('Net Income')),
+                    "EPS": f"₹{eps:.2f}" if eps is not None else "-",
                 }
-            else: q_data = {k:"-" for k in ["Sales", "Expenses", "Op. Profit", "OPM", "PBT", "Net Profit", "EPS"]}
-        except: q_data = {k:"-" for k in ["Sales", "Expenses", "Op. Profit", "OPM", "PBT", "Net Profit", "EPS"]}
+        except Exception as exc:
+            logger.warning(f"Failed to parse quarterly financials for {ticker}: {exc}")
 
-        pnl = ((curr_price - buy_price)/buy_price)*100
-        day_change = curr_price - info.get('previousClose', curr_price)
+        pnl = ((curr_price - buy_price) / buy_price) * 100.0
+        prev_close = _safe_finite_float(info.get('previousClose'))
+        if prev_close is None and len(df) >= 2:
+            prev_close = _safe_finite_float(df['Close'].iloc[-2])
+        day_change = (curr_price - prev_close) if prev_close is not None else 0.0
 
         # --- G1. FETCH AND ANALYZE NEWS WITH SENTIMENT (LAST 30 DAYS) ---
         news = []
         sentiment_summary = None
         try:
-            all_news = stock.news if hasattr(stock, 'news') and stock.news else []
-            
-            logger.info(f"Total news articles available from Yahoo Finance for {ticker}: {len(all_news)}")
-            
-            # Filter news from last 30 days
-            one_month_ago = datetime.now() - timedelta(days=30)
-            one_month_ago_timestamp = one_month_ago.timestamp()
-            
-            recent_news = [
-                n for n in all_news
-                if n.get('providerPublishTime', 0) >= one_month_ago_timestamp
-            ]
-            
-            logger.info(f"Found {len(recent_news)} news from last 30 days for {ticker}")
-            
-            if len(all_news) == 0:
-                # No news at all from Yahoo Finance
+            news_result = fetch_yahoo_news(
+                ticker,
+                days=30,
+                raw_fetcher=lambda _sym: stock.get_news() if hasattr(stock, 'get_news') else (stock.news or []),
+            )
+            status = news_result['status']
+            recent_news = news_result['news']
+
+            logger.info(
+                f"Yahoo Finance news status={status}, total_fetched={news_result['total_fetched']}, "
+                f"recent={len(recent_news)} for {ticker}"
+            )
+
+            if status == 'unavailable':
                 sentiment_summary = {
+                    "status": "unavailable",
+                    "label": "News Service Unavailable",
+                    "class": "neutral",
+                    "score": None,
+                    "total_news": 0,
+                    "positive": 0,
+                    "negative": 0,
+                    "neutral": 0,
+                    "period": "Last 30 days",
+                    "message": "Yahoo Finance news service is currently unavailable. Try again later.",
+                }
+            elif status == 'no_data':
+                sentiment_summary = {
+                    "status": "no_data",
                     "label": "No News Data Available",
                     "class": "neutral",
-                    "score": 0,
+                    "score": None,
                     "total_news": 0,
                     "positive": 0,
                     "negative": 0,
                     "neutral": 0,
                     "period": "Last 30 days",
-                    "message": "Yahoo Finance does not have news data for this stock. This is common for smaller or less-covered companies."
+                    "message": "Yahoo Finance does not have news data for this stock.",
                 }
-            elif len(recent_news) == 0:
-                # News exists but none in last 30 days
+            elif status == 'no_recent_news':
                 sentiment_summary = {
+                    "status": "no_recent_news",
                     "label": "No Recent News",
                     "class": "neutral",
-                    "score": 0,
+                    "score": None,
                     "total_news": 0,
                     "positive": 0,
                     "negative": 0,
                     "neutral": 0,
                     "period": "Last 30 days",
-                    "message": f"No news found in the last 30 days. Last news was older than {one_month_ago.strftime('%Y-%m-%d')}."
+                    "message": "No news articles published in the last 30 days.",
                 }
             else:
-                # Get top 3 news for display
-                for n in recent_news[:3]:
-                    s = vader.polarity_scores(n['title'])['compound']
-                    news.append({
-                        "title": n['title'], 
-                        "label": "🟢" if s>0.05 else "🔴" if s<-0.05 else "⚪", 
-                        "link": n['link']
-                    })
-                
-                # Calculate overall sentiment from all recent news
-                sentiment_scores = [vader.polarity_scores(n['title'])['compound'] for n in recent_news]
+                sentiment_scores = []
+                for n in recent_news:
+                    title = n.get('title', '')
+                    s = vader.polarity_scores(title)['compound']
+                    sentiment_scores.append(s)
+                    if len(news) < 3:
+                        news.append({
+                            "title": title,
+                            "label": "🟢" if s > 0.05 else "🔴" if s < -0.05 else "⚪",
+                            "link": n.get('link', ''),
+                            "publisher": n.get('publisher', ''),
+                            "date": n.get('date', ''),
+                        })
+
                 avg_sentiment = sum(sentiment_scores) / len(sentiment_scores)
                 positive_count = sum(1 for s in sentiment_scores if s > 0.05)
                 negative_count = sum(1 for s in sentiment_scores if s < -0.05)
-                
+
                 if avg_sentiment > 0.2:
                     sentiment_label = "Highly Positive"
                     sentiment_class = "positive"
@@ -991,8 +1241,9 @@ def run_analysis_logic(ticker: str, buy_price: float):
                 else:
                     sentiment_label = "Neutral"
                     sentiment_class = "neutral"
-                
+
                 sentiment_summary = {
+                    "status": "ok",
                     "label": sentiment_label,
                     "class": sentiment_class,
                     "score": round(avg_sentiment, 3),
@@ -1000,20 +1251,21 @@ def run_analysis_logic(ticker: str, buy_price: float):
                     "positive": positive_count,
                     "negative": negative_count,
                     "neutral": len(recent_news) - positive_count - negative_count,
-                    "period": "Last 30 days"
+                    "period": "Last 30 days",
                 }
         except Exception as e:
-            logger.warning(f"News sentiment analysis failed: {e}")
+            logger.warning(f"News sentiment analysis failed for {ticker}: {e}")
             sentiment_summary = {
-                "label": "Analysis Failed",
+                "status": "unavailable",
+                "label": "News Service Unavailable",
                 "class": "neutral",
-                "score": 0,
+                "score": None,
                 "total_news": 0,
                 "positive": 0,
                 "negative": 0,
                 "neutral": 0,
                 "period": "Last 30 days",
-                "message": f"Unable to analyze news: {str(e)}"
+                "message": "Unable to retrieve news right now.",
             }
 
         # --- G2. PREPARE HISTORICAL DATA FOR INTERACTIVE CHART ---
@@ -1035,6 +1287,7 @@ def run_analysis_logic(ticker: str, buy_price: float):
             history_data = []
 
         result = {
+            "data_status": "ok",
             "ticker": ticker, "current_price": f"₹{curr_price:.2f}", "buy_price": f"₹{buy_price:.2f}",
             "pnl": f"{pnl:+.2f}%", "day_change": day_change,
             "verdict": verdict, "verdict_class": v_cls, "confidence": score,
@@ -1047,20 +1300,27 @@ def run_analysis_logic(ticker: str, buy_price: float):
                 "Return_30D": f"{upside_pct_30d:+.2f}%",
                 "Target_30D_Upper": f"₹{pred_price_30d_upper:.2f}",
                 "Target_30D_Lower": f"₹{pred_price_30d_lower:.2f}",
-                "Action": "BUY" if upside_pct_7d>2 else "SELL" if upside_pct_7d<-2 else "HOLD",
+                "Action": "BUY" if upside_pct_7d > 2 else "SELL" if upside_pct_7d < -2 else "HOLD",
                 "Long_Term": "BULLISH" if curr_price > df['SMA_200'].iloc[-1] else "BEARISH",
                 "Model_Accuracy_7D": f"{accuracy_7d:.1f}%",
                 "Model_Accuracy_30D": f"{accuracy_30d:.1f}%",
                 "Model_Type": used_model,
-                "Confidence_7D": "HIGH" if accuracy_7d > 70 else "MEDIUM" if accuracy_7d > 50 else "LOW",
-                "Confidence_30D": "HIGH" if accuracy_30d > 70 else "MEDIUM" if accuracy_30d > 50 else "LOW"
+                "Target_Type": "forward_return",
+                "Ensemble_Weights": res_7d['weights'],
+                "Confidence_7D": res_7d['confidence_label'],
+                "Confidence_30D": res_30d['confidence_label'],
+                "Validation_Metrics": {
+                    "7D": res_7d['metrics'],
+                    "30D": res_30d['metrics'],
+                },
             },
             "technical_indicators": {
                 "RSI": f"{rsi_val:.1f}",
                 "MACD": f"{df['MACD'].iloc[-1]:.2f}",
                 "Stochastic_K": f"{stoch_k:.1f}",
                 "ADX": f"{adx_val:.1f}",
-                "Volume_Ratio": f"{vol_ratio:.2f}x"
+                "Volume_Ratio": f"{vol_ratio:.2f}x",
+                "OBV": f"{df['OBV'].iloc[-1]:.0f}",
             },
             "overview": overview, "shareholding": shareholding, "quarterly": q_data,
             "news": news,
@@ -1070,12 +1330,13 @@ def run_analysis_logic(ticker: str, buy_price: float):
             "timestamp": datetime.now().isoformat()
         }
         
+        result = _sanitize_json_value(result)
         # Cache the result
-        set_cached_analysis(ticker, buy_price, result)
+        set_cached_analysis(ticker, buy_price_val, result)
         return result
     except Exception as e:
         logger.error(f"Error in analysis: {e}", exc_info=True)
-        return {"error": f"Analysis failed: {str(e)}"}
+        return {"status": "error", "error": f"Analysis failed: {str(e)}"}
 
 # --- ROUTES ---
 
@@ -1130,6 +1391,33 @@ class ChatRequest(BaseModel):
     user_portfolio: Optional[Dict] = None
 
 
+def _sanitize_json_value(obj):
+    """Recursively convert numpy scalars and replace non-finite floats (NaN/Inf) with None."""
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_value(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_json_value(v) for v in obj]
+    if isinstance(obj, tuple):
+        return [_sanitize_json_value(v) for v in obj]
+    if isinstance(obj, (np.bool_,)):
+        return bool(obj)
+    if isinstance(obj, (np.integer,)):
+        return int(obj)
+    if isinstance(obj, (np.floating, float)):
+        val = float(obj)
+        return val if math.isfinite(val) else None
+    return obj
+
+
+def _fetch_real_history_1y(ticker: str) -> pd.DataFrame:
+    """Fetch 1 year of real OHLCV history from yfinance without synthetic fallbacks."""
+    sym = ticker.strip().upper()
+    if not sym.startswith('^') and not sym.endswith('.NS') and not sym.endswith('.BO'):
+        sym += '.NS'
+    hist = yf.Ticker(sym).history(period="1y")
+    return hist if hist is not None else pd.DataFrame()
+
+
 # --- CHATBOT API ENDPOINTS ---
 @app.post("/api/chat/advisor")
 @limiter.limit(CHATBOT_RATE_LIMIT)
@@ -1147,22 +1435,19 @@ async def chat_advisor(
     global chatbot_orchestrator
     
     try:
-        # Initialize chatbot on first use (lazy initialization)
+        # Initialize chatbot on first use with real analytics engines
         if chatbot_orchestrator is None:
-            logger.info("Initializing chatbot orchestrator...")
-            
-            # Note: Analytics engines that need runtime data (df) are passed as None
-            # The prediction_fn (run_analysis_logic) handles all analytics internally
-            # and returns complete analysis including sentiment, predictions, etc.
-            
-            # Create orchestrator with prediction function only
-            # Other engines will use data from prediction result
+            logger.info("Initializing chatbot orchestrator with connected analytics engines...")
             chatbot_orchestrator = ChatOrchestrator(
                 prediction_fn=run_analysis_logic,
-                risk_analyzer=None,  # Uses prediction result
-                market_regime=None,  # Uses prediction result  
-                sentiment_analyzer=None,  # Uses prediction result
-                portfolio_optimizer=None  # Uses prediction result
+                risk_analyzer=RiskAnalyzer,
+                market_regime=MarketRegimeDetector,
+                sentiment_analyzer=SentimentAnalyzer,
+                portfolio_optimizer=PortfolioOptimizer,
+                trading_signals=TradingSignalEngine,
+                goal_planner=GoalPlanner,
+                history_fetcher=_fetch_real_history_1y,
+                news_fetcher=fetch_yahoo_news,
             )
             logger.info("Chatbot initialized successfully")
         
@@ -1568,7 +1853,8 @@ def analyze_stock(request: Request, req: AnalysisRequest):
         
         result = run_analysis_logic(ticker, req.buy_price)
         if "error" in result:
-            raise HTTPException(status_code=400, detail=result["error"])
+            status_code = 503 if result.get("status") == "unavailable" else 400
+            raise HTTPException(status_code=status_code, detail=result["error"])
         return JSONResponse(result)
     except HTTPException:
         raise
@@ -1860,76 +2146,68 @@ async def plan_goal(request: GoalPlanningRequest):
 @app.get("/api/sentiment/{symbol}")
 async def get_sentiment(symbol: str):
     """
-    Get sentiment analysis for a stock based on last 1 month news
+    Get sentiment analysis for a stock based on last 30 days of Yahoo Finance news.
+    Supports Yahoo Finance v2 nested news schema with legacy fallback.
     """
     try:
         logger.info(f"Sentiment analysis request: {symbol}")
-        
-        # Normalize symbol - auto-add .NS if not present
+
         symbol = symbol.strip().upper()
-        if not symbol.endswith('.NS') and not symbol.endswith('.BO'):
+        if not symbol.startswith('^') and not symbol.endswith('.NS') and not symbol.endswith('.BO'):
             symbol += '.NS'
-        
-        # Fetch news
-        stock = yf.Ticker(symbol)
-        all_news = stock.news if hasattr(stock, 'news') and stock.news else []
-        
-        # Filter news from last 1 month
+
         one_month_ago = datetime.now() - timedelta(days=30)
-        one_month_ago_timestamp = one_month_ago.timestamp()
-        
-        news_items = [
-            item for item in all_news
-            if item.get('providerPublishTime', 0) >= one_month_ago_timestamp
-        ]
-        
-        logger.info(f"Found {len(news_items)} news articles from last 30 days for {symbol}")
-        
-        if not news_items:
+        news_result = fetch_yahoo_news(symbol, days=30)
+        status = news_result['status']
+
+        if status == 'unavailable':
+            raise HTTPException(
+                status_code=503,
+                detail="News provider is currently unavailable. Please try again later.",
+            )
+
+        news_data = news_result['news']
+        if not news_data:
+            label = "No News Data Available" if status == 'no_data' else "No Recent News"
             return JSONResponse({
+                "status": status,
                 "symbol": symbol,
                 "aggregate_sentiment": {
-                    "overall_label": "No Recent News",
-                    "overall_score": 0,
-                    "sentiment_trend": "Unknown"
+                    "overall_label": label,
+                    "overall_score": None,
+                    "positive_count": 0,
+                    "negative_count": 0,
+                    "neutral_count": 0,
+                    "sentiment_trend": "Unknown",
+                    "total_news": 0,
                 },
                 "price_impact_prediction": {
-                    "expected_impact": "Unknown",
-                    "confidence": 0
+                    "expected_impact": "Unavailable",
+                    "impact_magnitude": "None",
+                    "confidence": 0,
+                    "explanation": "No recent news articles available to assess sentiment impact.",
+                    "sentiment_score": None,
                 },
+                "latest_news": [],
                 "news_count": 0,
-                "period": "Last 30 days"
+                "period": f"Last 30 days ({one_month_ago.strftime('%Y-%m-%d')} to {datetime.now().strftime('%Y-%m-%d')})",
             })
-        
-        # Format news data with dates
-        news_data = []
-        for item in news_items:
-            try:
-                news_date = datetime.fromtimestamp(item.get('providerPublishTime', 0))
-                news_data.append({
-                    "title": item.get('title', ''),
-                    "link": item.get('link', ''),
-                    "publisher": item.get('publisher', ''),
-                    "date": news_date.isoformat()
-                })
-            except:
-                continue
-        
-        # Create sentiment analyzer
+
         analyzer = SentimentAnalyzer(news_data)
-        
-        # Generate report
         report = analyzer.generate_sentiment_report()
+        report['status'] = 'ok'
         report['symbol'] = symbol
         report['news_count'] = len(news_data)
         report['period'] = f"Last 30 days ({one_month_ago.strftime('%Y-%m-%d')} to {datetime.now().strftime('%Y-%m-%d')})"
-        report['latest_news'] = news_data[:5]  # Include 5 latest news for reference
-        
-        return JSONResponse(report)
-        
+        report['latest_news'] = news_data[:5]
+
+        return JSONResponse(_sanitize_json_value(report))
+
+    except HTTPException:
+        raise
     except Exception as e:
-        logger.error(f"Sentiment analysis error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Sentiment analysis error for {symbol}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Sentiment analysis failed")
 
 
 @app.get("/api/regime/current")
@@ -1941,10 +2219,16 @@ async def get_market_regime(index: str = "^NSEI"):
         logger.info(f"Market regime detection for: {index}")
         
         # Fetch index data
-        ticker = yf.Ticker(index)
-        hist = ticker.history(period="1y")
-        
-        if len(hist) < 50:
+        try:
+            hist = yf.Ticker(index).history(period="1y")
+        except Exception as exc:
+            logger.warning(f"Market regime fetch failed for {index}: {exc}")
+            raise HTTPException(
+                status_code=503,
+                detail="Market data provider is currently unavailable. Please try again later.",
+            )
+
+        if hist is None or len(hist) < 50:
             raise HTTPException(status_code=400, detail="Insufficient historical data")
         
         # Create regime detector
@@ -2162,29 +2446,34 @@ async def get_risk_analysis(symbol: str):
     Get comprehensive risk analysis for a stock
     """
     try:
+        symbol = symbol.strip().upper()
+        if not symbol.startswith('^') and not symbol.endswith('.NS') and not symbol.endswith('.BO'):
+            symbol += '.NS'
         logger.info(f"Risk analysis request: {symbol}")
-        
-        # Fetch historical data
-        stock = yf.Ticker(symbol)
-        hist = stock.history(period="1y")
-        
-        if len(hist) < 50:
+
+        try:
+            hist = yf.Ticker(symbol).history(period="1y")
+        except Exception as exc:
+            logger.warning(f"Market data fetch failed for risk analysis ({symbol}): {exc}")
+            raise HTTPException(
+                status_code=503,
+                detail="Market data provider is currently unavailable. Please try again later.",
+            )
+
+        if hist is None or len(hist) < 50:
             raise HTTPException(status_code=400, detail="Insufficient historical data")
-        
-        # Create risk analyzer
+
         analyzer = RiskAnalyzer(hist)
-        
-        # Generate risk report
         risk_report = analyzer.generate_risk_report()
         risk_report['symbol'] = symbol
-        
-        return JSONResponse(risk_report)
-        
+
+        return JSONResponse(_sanitize_json_value(risk_report))
+
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Risk analysis error: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
+        logger.error(f"Risk analysis error for {symbol}: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail="Risk analysis failed")
 
 
 @app.post("/api/analyze/signal")

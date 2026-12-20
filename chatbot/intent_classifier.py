@@ -35,6 +35,8 @@ class IntentClassifier:
     }
     
     # Pattern definitions for intent matching
+    # NOTE: RISK_ASSESSMENT precedes PORTFOLIO_ANALYSIS so "How risky is my portfolio?"
+    # routes to risk assessment rather than general portfolio analysis.
     INTENT_PATTERNS = {
         'BUY_RECOMMENDATION': [
             r'should (?:i|we) buy\s+(\w+)',
@@ -49,19 +51,22 @@ class IntentClassifier:
             r'book profit.*(\w+)',
             r'sell\s+(\w+)\s+(?:now|today)',
         ],
+        'RISK_ASSESSMENT': [
+            r'(?:how )?risk(?:y|ier)',
+            r'(?:risk|volatility).*(?:portfolio|stock)',
+            r'\brisks?\s+(?:of|for|in)\b',
+            r'\b(?:risk|risks|volatility)\b',
+            r'safe.*(?:investment|portfolio)',
+            r'what are the risks',
+        ],
         'PORTFOLIO_ANALYSIS': [
             r'(?:how|what).*(?:is|are) my portfolio',
             r'analyze my (?:portfolio|holdings)',
             r'portfolio (?:analysis|performance|review)',
             r'my (?:stocks|investments)',
         ],
-        'RISK_ASSESSMENT': [
-            r'(?:how )?risk(?:y|ier)',
-            r'(?:risk|volatility).*(?:portfolio|stock)',
-            r'safe.*(?:investment|portfolio)',
-        ],
         'MARKET_OVERVIEW': [
-            r'market (?:status|condition|overview)',
+            r'market (?:status|condition|overview|outlook)',
             r'how(?:\'s| is) the market',
             r'what(?:\'s| is) happening (?:in|with) (?:the )?market',
         ],
@@ -89,119 +94,129 @@ class IntentClassifier:
         r'\b(TCS|INFY|WIPRO|HDFC|ICICI|SBI|ITC|RELIANCE|TATASTEEL|TATA)\b',
     ]
     
-    # Amount patterns 
+    # Amount patterns (currency, Indian units, or invest-context bare integer)
     AMOUNT_PATTERNS = [
         r'₹\s*([\d,]+)',
-        r'([\d,]+)\s*(?:rupees|rs|inr)',
-        r'([\d,]+)\s*(?:thousand|lakh|crore)',
+        r'([\d,]+)\s*(?:rupees|rs|inr)\b',
+        r'([\d,]+)\s*(?:thousand|lakh|crore)\b',
+        r'invest(?:\s+\w+){0,3}\s+([\d,]{3,})\b',
     ]
     
     # Common words to exclude from ticker detection
     EXCLUDED_WORDS = {
         'SHOULD', 'TODAY', 'BUY', 'SELL', 'HOLD', 'THE', 'FOR', 'AND', 'NOW',
         'GOOD', 'BAD', 'WHAT', 'HOW', 'WHY', 'WHEN', 'WHERE', 'WHICH', 'MY',
-        'IS', 'ARE', 'THIS', 'THAT', 'INVEST', 'STOCK', 'STOCKS', 'SHARE',
-        'PORTFOLIO', 'MARKET', 'ANALYSIS', 'ANALYZE', 'RISK', 'RISKY'
+        'IS', 'ARE', 'THIS', 'THAT', 'INVEST', 'INVESTMENT', 'INVESTMENTS',
+        'STOCK', 'STOCKS', 'SHARE', 'SHARES', 'PORTFOLIO', 'HOLDINGS', 'MARKET',
+        'ANALYSIS', 'ANALYZE', 'RISK', 'RISKS', 'RISKY', 'RISKIER', 'VOLATILITY',
+        'SAFE', 'TELL', 'ME', 'ABOUT', 'IT', 'CAN', 'DO', 'YOU', 'LIKE', 'SAVE',
+        'MONEY', 'PUT', 'CASH', 'TO', 'IN', 'ON', 'OF', 'WITH', 'FROM', 'INTO',
+        'EXPLAIN', 'YOUR', 'DECISION', 'RECOMMENDATION', 'REASON', 'RATIONALE',
+        'OUTLOOK', 'STATUS', 'CONDITION', 'OVERVIEW', 'PERFORMANCE', 'REVIEW',
+        'HELLO', 'HI', 'HEY', 'HELP', 'PLEASE', 'THANKS', 'THANK', 'DOING',
+        'PERFORMING', 'TIME', 'OPTIONS', 'MORE', 'COMPARE', 'SIMILAR', 'SWITCH',
+        'ALLOCATION', 'DEFAULT', 'RESULT', 'HAPPENING', 'RUPEES', 'RS', 'INR',
+        'LAKH', 'CRORE', 'THOUSAND',
     }
     
+    KNOWN_STOCKS = [
+        'HDFCBANK', 'ICICIBANK', 'TATASTEEL', 'BHARTIARTL', 'RELIANCE',
+        'BAJFINANCE', 'COALINDIA', 'SUNPHARMA', 'AXISBANK', 'KOTAKBANK',
+        'ADANIENT', 'ADANIPORTS', 'BANKNIFTY', 'HCLTECH', 'ZOMATO',
+        'WIPRO', 'MARUTI', 'IREDA', 'NIFTY', 'INFY', 'HDFC', 'ICICI',
+        'SBIN', 'ONGC', 'NHPC', 'NTPC', 'TATA', 'TCS', 'ITC', 'SBI', 'LT',
+    ]
+
     def classify(self, query: str, context: Optional[Dict] = None) -> Intent:
         """
         Classify user intent from query
-        
-        Args:
-            query: Natural language query from user
-            context: Previous conversation context
-            
-        Returns:
-            Intent object with classification and entities
         """
         query_lower = query.lower()
         entities = {}
-        
-        # Extract ticker symbol FIRST (prioritize explicit ticker detection)
+
+        # Extract explicit ticker symbol from query first
         ticker = self._extract_ticker(query)
         if ticker:
             entities['ticker'] = ticker
-        elif context and context.get('last_ticker'):
-            # Use ticker from context if not found in query
-            entities['ticker'] = context['last_ticker']
-        
+
         # Extract amount
         amount = self._extract_amount(query)
         if amount:
             entities['amount'] = amount
-        
+
         # Match intent patterns
         for intent_type, patterns in self.INTENT_PATTERNS.items():
             for pattern in patterns:
                 match = re.search(pattern, query_lower)
                 if match:
-                    # Only extract ticker from pattern if we don't already have one
                     if match.groups() and not entities.get('ticker'):
                         potential_ticker = match.group(1).upper()
-                        # Filter out common words
-                        if len(potential_ticker) >= 2 and potential_ticker not in self.EXCLUDED_WORDS:
+                        if (
+                            len(potential_ticker) >= 2
+                            and not potential_ticker.replace(',', '').isdigit()
+                            and potential_ticker not in self.EXCLUDED_WORDS
+                        ):
                             entities['ticker'] = self._normalize_ticker(potential_ticker)
-                    
+
+                    # Only inherit last_ticker for follow-up stock/risk intents
+                    if (
+                        not entities.get('ticker')
+                        and context
+                        and context.get('last_ticker')
+                        and intent_type in ('BUY_RECOMMENDATION', 'SELL_RECOMMENDATION', 'STOCK_ANALYSIS', 'EXPLANATION_REQUEST')
+                    ):
+                        entities['ticker'] = context['last_ticker']
+
                     return Intent(
                         intent_type=intent_type,
                         confidence=0.9,
                         entities=entities,
-                        raw_query=query
+                        raw_query=query,
                     )
-        
-        # Default to general query if no pattern matched
+
+        if not entities.get('ticker') and context and context.get('last_ticker'):
+            entities['ticker'] = context['last_ticker']
+
         return Intent(
             intent_type='GENERAL_QUERY',
             confidence=0.5,
             entities=entities,
-            raw_query=query
+            raw_query=query,
         )
     
     def _extract_ticker(self, query: str) -> Optional[str]:
-        """Extract ticker symbol from query"""
+        """Extract ticker symbol from query using word boundaries."""
         query_upper = query.upper()
-        
-        # First, try to find known stock symbols explicitly
-        known_stocks = ['TCS', 'INFY', 'WIPRO', 'HDFCBANK', 'ICICIBANK', 
-                       'RELIANCE', 'ITC', 'TATASTEEL', 'SBIN', 'BHARTIARTL',
-                       'HDFC', 'ICICI', 'SBI', 'TATA', 'NIFTY', 'BANKNIFTY',
-                       'ZOMATO', 'IREDA', 'NHPC', 'NTPC', 'ONGC', 'COALINDIA',
-                       'MARUTI', 'BAJFINANCE', 'HCLTECH', 'SUNPHARMA', 'LT',
-                       'AXISBANK', 'KOTAKBANK', 'ADANIENT', 'ADANIPORTS']
-        
-        for stock in known_stocks:
-            if stock in query_upper:
+
+        # First, try explicit known stock symbols with word boundaries
+        for stock in self.KNOWN_STOCKS:
+            if re.search(rf'\b{re.escape(stock)}\b', query_upper):
                 return self._normalize_ticker(stock)
-        
-        # Then try pattern matching, excluding common words
+
+        # Then try general ticker pattern, excluding common words
         for pattern in self.TICKER_PATTERNS:
             for match in re.finditer(pattern, query_upper):
                 ticker = match.group(1)
-                # Skip common English words
                 if ticker not in self.EXCLUDED_WORDS and len(ticker) >= 2:
                     return self._normalize_ticker(ticker)
-        
+
         return None
     
     def _normalize_ticker(self, ticker: str) -> str:
         """Normalize ticker to Yahoo Finance format"""
         ticker = ticker.upper().strip()
-        
-        # Add .NS suffix if not present
-        if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
-            # Check if it's a known Indian stock
-            known_stocks = ['TCS', 'INFY', 'WIPRO', 'HDFCBANK', 'ICICIBANK', 
-                          'RELIANCE', 'ITC', 'TATASTEEL', 'SBIN', 'BHARTIARTL']
-            if ticker in known_stocks or len(ticker) >= 2:
-                ticker += '.NS'
-        
+        if ticker == 'NIFTY':
+            return '^NSEI'
+        if ticker == 'BANKNIFTY':
+            return '^NSEBANK'
+        if not ticker.startswith('^') and not ticker.endswith('.NS') and not ticker.endswith('.BO'):
+            ticker += '.NS'
         return ticker
     
     def _extract_amount(self, query: str) -> Optional[float]:
         """Extract investment amount from query"""
         for pattern in self.AMOUNT_PATTERNS:
-            match = re.search(pattern, query)
+            match = re.search(pattern, query, re.IGNORECASE)
             if match:
                 amount_str = match.group(1).replace(',', '')
                 try:

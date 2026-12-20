@@ -58,17 +58,10 @@ class ChatOrchestrator:
     """
     
     def __init__(self, prediction_fn, risk_analyzer, market_regime, 
-                 sentiment_analyzer, portfolio_optimizer, trading_signals=None):
+                 sentiment_analyzer, portfolio_optimizer, trading_signals=None,
+                 goal_planner=None, history_fetcher=None, news_fetcher=None):
         """
         Initialize orchestrator with analytics engines
-        
-        Args:
-            prediction_fn: Main stock analysis function
-            risk_analyzer: Risk analysis module
-            market_regime: Market regime detector
-            sentiment_analyzer: Sentiment analyzer
-            portfolio_optimizer: Portfolio optimizer
-            trading_signals: Trading signals engine (optional)
         """
         self.intent_classifier = IntentClassifier()
         self.query_router = QueryRouter(
@@ -77,7 +70,10 @@ class ChatOrchestrator:
             market_regime=market_regime,
             sentiment_analyzer=sentiment_analyzer,
             portfolio_optimizer=portfolio_optimizer,
-            trading_signals=trading_signals
+            trading_signals=trading_signals,
+            goal_planner=goal_planner,
+            history_fetcher=history_fetcher,
+            news_fetcher=news_fetcher,
         )
         self.synthesizer = ResponseSynthesizer()
         self.decision_engine = DecisionIntelligenceEngine()  # Decision Intelligence Engine
@@ -238,10 +234,22 @@ class ChatOrchestrator:
                 })
         return insights
     
-    def _format_risks(self, risk_factors: list) -> list:
-        """Format risk factors"""
+    def _format_risks(self, risk_factors) -> list:
+        """Format risk factors safely whether supplied as a list or dict."""
+        if not risk_factors:
+            return []
+        if isinstance(risk_factors, dict):
+            risk_items = [
+                {'risk': str(k), 'detail': str(v), 'severity': 'MEDIUM'}
+                for k, v in risk_factors.items()
+            ]
+        elif isinstance(risk_factors, list):
+            risk_items = risk_factors
+        else:
+            risk_items = [str(risk_factors)]
+
         risks = []
-        for risk in risk_factors[:3]:  # Top 3 risks
+        for risk in risk_items[:3]:  # Top 3 risks
             if isinstance(risk, dict):
                 risks.append({
                     'type': risk.get('risk', 'risk'),
