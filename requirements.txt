@@ -40,7 +40,7 @@ transformers==4.38.2
 shap==0.44.1
 
 # Financial Data
-yfinance==0.2.37
+yfinance==1.5.1
 pandas-ta==0.3.14b0
 
 # Sentiment Analysis
