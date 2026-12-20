@@ -20,23 +20,53 @@ class LiveSessionManager {
         };
         this.priceUpdateInterval = null;
         this.marketStatusInterval = null;
+        this.reconnectTimer = null;
+        this._intentionalClose = false;
+    }
+
+    _escapeHtml(value) {
+        if (window.auth && typeof window.auth.escapeHtml === 'function') {
+            return window.auth.escapeHtml(value);
+        }
+        return String(value ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
     }
 
     // -------------------------------------------------------------------------
     // WebSocket Methods
     // -------------------------------------------------------------------------
 
+    _buildWebSocketUrl(ticker) {
+        const wsProtocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+        return `${wsProtocol}//${window.location.host}/ws/live/${encodeURIComponent(ticker)}`;
+    }
+
     connect(ticker) {
-        if (this.websocket && this.currentTicker === ticker) {
-            console.log('Already connected to', ticker);
+        const normalizedTicker = String(ticker || '').trim().toUpperCase();
+        if (!normalizedTicker) {
+            console.warn('Cannot connect WebSocket without a valid ticker');
+            return;
+        }
+
+        if (
+            this.websocket &&
+            this.currentTicker === normalizedTicker &&
+            (this.websocket.readyState === WebSocket.OPEN || this.websocket.readyState === WebSocket.CONNECTING)
+        ) {
+            console.log('Already connected to', normalizedTicker);
             return;
         }
 
         // Close existing connection
         this.disconnect();
 
-        this.currentTicker = ticker;
-        const wsUrl = `ws://${window.location.host}/ws/live/${ticker}`;
+        this._intentionalClose = false;
+        this.currentTicker = normalizedTicker;
+        const wsUrl = this._buildWebSocketUrl(normalizedTicker);
 
         console.log('Connecting to WebSocket:', wsUrl);
 
@@ -44,12 +74,12 @@ class LiveSessionManager {
             this.websocket = new WebSocket(wsUrl);
 
             this.websocket.onopen = () => {
-                console.log('WebSocket connected for', ticker);
+                console.log('WebSocket connected for', normalizedTicker);
                 this.isConnected = true;
                 this.reconnectAttempts = 0;
 
                 if (this.callbacks.onConnect) {
-                    this.callbacks.onConnect(ticker);
+                    this.callbacks.onConnect(normalizedTicker);
                 }
 
                 // Update UI to show connected status
@@ -68,14 +98,15 @@ class LiveSessionManager {
             this.websocket.onclose = (event) => {
                 console.log('WebSocket disconnected:', event.code, event.reason);
                 this.isConnected = false;
+                this.websocket = null;
                 this._updateConnectionStatus(false);
 
                 if (this.callbacks.onDisconnect) {
-                    this.callbacks.onDisconnect(ticker);
+                    this.callbacks.onDisconnect(normalizedTicker);
                 }
 
                 // Auto-reconnect if not intentionally closed
-                if (event.code !== 1000 && this.reconnectAttempts < this.maxReconnectAttempts) {
+                if (!this._intentionalClose && event.code !== 1000 && this.reconnectAttempts < this.maxReconnectAttempts) {
                     this._scheduleReconnect();
                 }
             };
@@ -89,10 +120,18 @@ class LiveSessionManager {
 
         } catch (e) {
             console.error('Failed to create WebSocket:', e);
+            if (this.callbacks.onError) {
+                this.callbacks.onError(e);
+            }
         }
     }
 
     disconnect() {
+        this._intentionalClose = true;
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = null;
+        }
         if (this.websocket) {
             this.websocket.close(1000, 'User disconnected');
             this.websocket = null;
@@ -103,13 +142,17 @@ class LiveSessionManager {
     }
 
     _scheduleReconnect() {
+        if (this.reconnectTimer) {
+            clearTimeout(this.reconnectTimer);
+        }
         this.reconnectAttempts++;
-        const delay = this.reconnectDelay * this.reconnectAttempts;
+        const delay = this.reconnectDelay * Math.min(this.reconnectAttempts, 5);
 
         console.log(`Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts})`);
 
-        setTimeout(() => {
-            if (this.currentTicker) {
+        this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            if (this.currentTicker && !this._intentionalClose) {
                 this.connect(this.currentTicker);
             }
         }, delay);
@@ -140,8 +183,8 @@ class LiveSessionManager {
 
     async fetchLivePrice(ticker) {
         try {
-            const response = await fetch(`/api/live/price/${ticker}`);
-            if (!response.ok) throw new Error('Failed to fetch price');
+            const response = await fetch(`/api/live/price/${encodeURIComponent(ticker)}`);
+            if (!response.ok) throw new Error(`Failed to fetch price (${response.status})`);
             return await response.json();
         } catch (e) {
             console.error('Error fetching live price:', e);
@@ -152,7 +195,7 @@ class LiveSessionManager {
     async fetchMarketStatus() {
         try {
             const response = await fetch('/api/market/status');
-            if (!response.ok) throw new Error('Failed to fetch market status');
+            if (!response.ok) throw new Error(`Failed to fetch market status (${response.status})`);
             const data = await response.json();
             this._updateMarketStatus(data);
             return data;
@@ -164,8 +207,8 @@ class LiveSessionManager {
 
     async fetchIntradaySignals(ticker, interval = '5m') {
         try {
-            const response = await fetch(`/api/intraday/signals/${ticker}?interval=${interval}`);
-            if (!response.ok) throw new Error('Failed to fetch signals');
+            const response = await fetch(`/api/intraday/signals/${encodeURIComponent(ticker)}?interval=${encodeURIComponent(interval)}`);
+            if (!response.ok) throw new Error(`Failed to fetch signals (${response.status})`);
             return await response.json();
         } catch (e) {
             console.error('Error fetching intraday signals:', e);
@@ -173,10 +216,10 @@ class LiveSessionManager {
         }
     }
 
-    async fetchIntradayIndicators(ticker) {
+    async fetchIntradayIndicators(ticker, interval = '5m') {
         try {
-            const response = await fetch(`/api/intraday/indicators/${ticker}`);
-            if (!response.ok) throw new Error('Failed to fetch indicators');
+            const response = await fetch(`/api/intraday/indicators/${encodeURIComponent(ticker)}?interval=${encodeURIComponent(interval)}`);
+            if (!response.ok) throw new Error(`Failed to fetch indicators (${response.status})`);
             return await response.json();
         } catch (e) {
             console.error('Error fetching intraday indicators:', e);
@@ -236,13 +279,12 @@ class LiveSessionManager {
 
     _updateConnectionStatus(connected) {
         const statusBadge = document.querySelector('.status-badge');
-        const pulseDot = document.querySelector('.pulse-dot');
 
         if (statusBadge) {
             if (connected) {
-                statusBadge.classList.remove('status-disconnected');
+                statusBadge.classList.remove('status-disconnected', 'status-closed');
                 statusBadge.classList.add('status-live');
-                statusBadge.innerHTML = '<span class="pulse-dot"></span> Live';
+                statusBadge.innerHTML = '<span class="pulse-dot"></span> Stream Connected';
             } else {
                 statusBadge.classList.remove('status-live');
                 statusBadge.classList.add('status-disconnected');
@@ -256,7 +298,8 @@ class LiveSessionManager {
         const marketStatusEl = document.getElementById('market-status');
         const countdownEl = document.getElementById('market-countdown');
 
-        if (statusBadge) {
+        if (statusBadge && status) {
+            statusBadge.classList.remove('status-disconnected');
             if (status.is_open) {
                 statusBadge.classList.remove('status-closed');
                 statusBadge.classList.add('status-live');
@@ -264,36 +307,40 @@ class LiveSessionManager {
             } else {
                 statusBadge.classList.remove('status-live');
                 statusBadge.classList.add('status-closed');
-                statusBadge.innerHTML = `<i class="fa-solid fa-moon"></i> Market Closed`;
+                statusBadge.innerHTML = '<i class="fa-solid fa-moon"></i> Market Closed';
             }
         }
 
-        if (marketStatusEl) {
-            marketStatusEl.textContent = status.session.replace('_', ' ').toUpperCase();
+        if (marketStatusEl && status && status.session) {
+            marketStatusEl.textContent = String(status.session).replace('_', ' ').toUpperCase();
         }
 
-        if (countdownEl) {
+        if (countdownEl && status && status.next_event && status.time_to_event) {
             countdownEl.textContent = `${status.next_event} in ${status.time_to_event}`;
         }
     }
 
     _updatePriceDisplay(data) {
+        if (!data || typeof data.price !== 'number' || !Number.isFinite(data.price)) return;
+
         // Find all live price elements
         const livePriceEl = document.getElementById('live-price');
         const liveChangeEl = document.getElementById('live-change');
         const livePriceTickerEl = document.querySelector('.live-price-display[data-ticker]');
+        const change = (typeof data.change === 'number' && Number.isFinite(data.change)) ? data.change : 0;
+        const changePct = (typeof data.change_pct === 'number' && Number.isFinite(data.change_pct)) ? data.change_pct : 0;
 
         if (livePriceEl) {
             livePriceEl.textContent = `₹${data.price.toFixed(2)}`;
             livePriceEl.classList.remove('price-up', 'price-down');
-            livePriceEl.classList.add(data.change >= 0 ? 'price-up' : 'price-down');
+            livePriceEl.classList.add(change >= 0 ? 'price-up' : 'price-down');
         }
 
         if (liveChangeEl) {
-            const changeSign = data.change >= 0 ? '+' : '';
-            liveChangeEl.textContent = `${changeSign}${data.change.toFixed(2)} (${changeSign}${data.change_pct.toFixed(2)}%)`;
+            const changeSign = change >= 0 ? '+' : '';
+            liveChangeEl.textContent = `${changeSign}${change.toFixed(2)} (${changeSign}${changePct.toFixed(2)}%)`;
             liveChangeEl.classList.remove('text-green-500', 'text-red-500');
-            liveChangeEl.classList.add(data.change >= 0 ? 'text-green-500' : 'text-red-500');
+            liveChangeEl.classList.add(change >= 0 ? 'text-green-500' : 'text-red-500');
         }
 
         // Update any elements with matching ticker
@@ -360,16 +407,18 @@ class IntradaySignalsDisplay {
     }
 
     render(signals) {
-        if (!this.container) return;
+        if (!this.container || !signals) return;
+        const esc = (v) => liveSession._escapeHtml(v);
+        const overallSig = String(signals.overall_signal || 'HOLD');
 
         const html = `
             <div class="intraday-signals-panel">
                 <div class="signal-header">
-                    <h3>${signals.ticker}</h3>
-                    <span class="signal-badge signal-${signals.overall_signal.toLowerCase()}">
-                        ${signals.overall_signal}
+                    <h3>${esc(signals.ticker)}</h3>
+                    <span class="signal-badge signal-${esc(overallSig.toLowerCase())}">
+                        ${esc(overallSig)}
                     </span>
-                    <span class="confidence">${signals.overall_confidence}% confidence</span>
+                    <span class="confidence">${esc(signals.overall_confidence)}% confidence</span>
                 </div>
                 
                 ${signals.scalping_signal ? this._renderSignal(signals.scalping_signal, 'Scalping') : ''}
@@ -383,68 +432,72 @@ class IntradaySignalsDisplay {
     }
 
     _renderSignal(signal, label) {
+        const esc = (v) => liveSession._escapeHtml(v);
+        const sig = String(signal.signal || 'HOLD');
         return `
-            <div class="signal-card ${signal.signal.toLowerCase()}">
+            <div class="signal-card ${esc(sig.toLowerCase())}">
                 <div class="signal-title">
-                    <span class="label">${label} Signal</span>
-                    <span class="signal-type ${signal.signal.toLowerCase()}">${signal.signal}</span>
+                    <span class="label">${esc(label)} Signal</span>
+                    <span class="signal-type ${esc(sig.toLowerCase())}">${esc(sig)}</span>
                 </div>
                 <div class="signal-details">
                     <div class="detail-row">
                         <span>Entry:</span>
-                        <span>₹${signal.entry_price}</span>
+                        <span>₹${esc(signal.entry_price)}</span>
                     </div>
                     <div class="detail-row">
                         <span>Target:</span>
-                        <span class="text-green-500">₹${signal.target_price}</span>
+                        <span class="text-green-500">₹${esc(signal.target_price)}</span>
                     </div>
                     <div class="detail-row">
                         <span>Stop Loss:</span>
-                        <span class="text-red-500">₹${signal.stop_loss}</span>
+                        <span class="text-red-500">₹${esc(signal.stop_loss)}</span>
                     </div>
                     <div class="detail-row">
                         <span>R:R Ratio:</span>
-                        <span>${signal.risk_reward}:1</span>
+                        <span>${esc(signal.risk_reward)}:1</span>
                     </div>
                 </div>
                 <div class="signal-reasons">
-                    ${signal.reasons.map(r => `<span class="reason-tag">${r}</span>`).join('')}
+                    ${(signal.reasons || []).map(r => `<span class="reason-tag">${esc(r)}</span>`).join('')}
                 </div>
             </div>
         `;
     }
 
     _renderVolumeAlert(alert) {
+        const esc = (v) => liveSession._escapeHtml(v);
         return `
-            <div class="volume-alert ${alert.alert_type}">
+            <div class="volume-alert ${esc(alert.alert_type)}">
                 <div class="alert-icon">
                     <i class="fa-solid fa-chart-bar"></i>
                 </div>
                 <div class="alert-content">
-                    <span class="alert-message">${alert.message}</span>
-                    <span class="alert-details">Volume: ${alert.volume_ratio}x avg</span>
+                    <span class="alert-message">${esc(alert.message)}</span>
+                    <span class="alert-details">Volume: ${esc(alert.volume_ratio)}x avg</span>
                 </div>
             </div>
         `;
     }
 
     _renderSupportResistance(sr) {
+        const esc = (v) => liveSession._escapeHtml(v);
         return `
             <div class="sr-levels">
                 <div class="sr-header">Support & Resistance</div>
                 <div class="sr-grid">
                     <div class="sr-column resistance">
                         <span class="sr-label">Resistance</span>
-                        ${sr.resistance_levels.slice(0, 3).map(r => `<span class="sr-level">₹${r}</span>`).join('')}
+                        ${(sr.resistance_levels || []).slice(0, 3).map(r => `<span class="sr-level">₹${esc(r)}</span>`).join('')}
                     </div>
                     <div class="sr-column current">
                         <span class="sr-label">Current</span>
-                        <span class="sr-current">₹${sr.current_price}</span>
-                        <span class="sr-position">${sr.price_position.replace('_', ' ')}</span>
+                        <span class="sr-current">₹${esc(sr.current_price)}</span>
+                        <span class="sr-position">${esc(String(sr.price_position || '').replace('_', ' '))}</span>
                     </div>
                     <div class="sr-column support">
                         <span class="sr-label">Support</span>
-                        ${sr.support_levels.slice(0, 3).map(s => `<span class="sr-level">₹${s}</span>`).join('')}
+                        ${(sr.support_levels || []).slice(0, 3).map(s => `<span class="sr-level">₹${esc(s)}</span>`).join('')}
                     </div>
                 </div>
             </div>
@@ -475,10 +528,9 @@ class IntradaySignalsDisplay {
 
 const liveSession = new LiveSessionManager();
 
-// Auto-start market status updates when page loads
+// Auto-start market status updates when page loads (startMarketStatusUpdates fetches immediately)
 document.addEventListener('DOMContentLoaded', () => {
     liveSession.startMarketStatusUpdates(60000); // Update every minute
-    liveSession.fetchMarketStatus(); // Initial fetch
 });
 
 // CSS for live session elements (injected)

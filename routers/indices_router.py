@@ -3,6 +3,7 @@ Indian Indices API Router
 Provides endpoints for fetching and analyzing Indian market indices
 """
 
+import asyncio
 from fastapi import APIRouter, HTTPException, Query
 from typing import List, Optional
 import logging
@@ -36,14 +37,21 @@ async def get_all_indices(
     - List of all indices with current price, change, trend, and more
     """
     try:
-        all_indices = indices_analyzer.fetch_all_indices()
-        
+        all_indices = await asyncio.to_thread(indices_analyzer.fetch_all_indices)
+
         if category:
             all_indices = [idx for idx in all_indices if idx.get("category") == category]
-        
+
+        expected_total = (
+            len([v for v in INDIAN_INDICES.values() if v.get("category") == category])
+            if category else len(INDIAN_INDICES)
+        )
+
         return {
             "success": True,
             "count": len(all_indices),
+            "expected_total": expected_total,
+            "unavailable_count": max(0, expected_total - len(all_indices)),
             "category_filter": category,
             "data": all_indices
         }
@@ -63,7 +71,7 @@ async def get_sectoral_indices():
     - Includes: Banking, IT, Pharma, Auto, FMCG, Metal, Realty, Energy, etc.
     """
     try:
-        sectoral_data = indices_analyzer.get_sectoral_indices()
+        sectoral_data = await asyncio.to_thread(indices_analyzer.get_sectoral_indices)
         
         # Calculate sector summary
         sector_summary = []
@@ -115,7 +123,7 @@ async def compare_indices(
                 detail=f"Invalid index keys: {', '.join(invalid_keys)}"
             )
         
-        comparison_data = indices_analyzer.compare_indices(index_keys)
+        comparison_data = await asyncio.to_thread(indices_analyzer.compare_indices, index_keys)
         
         # Calculate relative performance
         if len(comparison_data) > 1:
@@ -156,7 +164,7 @@ async def get_sector_heatmap():
     - Use this data to render a sector performance heatmap
     """
     try:
-        heatmap_data = indices_analyzer.get_heatmap_data()
+        heatmap_data = await asyncio.to_thread(indices_analyzer.get_heatmap_data)
         
         # Categorize sectors
         top_performers = [s for s in heatmap_data if s["change_pct"] > 1]
@@ -192,7 +200,7 @@ async def get_market_overview():
     - Advance-decline ratio
     """
     try:
-        overview = indices_analyzer.get_market_overview()
+        overview = await asyncio.to_thread(indices_analyzer.get_market_overview)
         
         return {
             "success": True,
@@ -250,10 +258,10 @@ async def get_index_detail(index_key: str):
         )
     
     try:
-        data = indices_analyzer.fetch_index_data(index_key)
-        
+        data = await asyncio.to_thread(indices_analyzer.fetch_index_data, index_key)
+
         if not data:
-            raise HTTPException(status_code=500, detail=f"Failed to fetch data for {index_key}")
+            raise HTTPException(status_code=503, detail=f"Data currently unavailable for {index_key}")
         
         return {
             "success": True,

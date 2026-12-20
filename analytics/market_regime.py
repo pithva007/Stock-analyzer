@@ -46,27 +46,39 @@ class MarketRegimeDetector:
         # Method 3: Volatility Pattern
         regime_vol = self._detect_by_volatility()
         
-        # Consensus
-        regimes = [regime_ma, regime_trend, regime_vol]
-        regime_count = {
-            'Bull': sum(1 for r in regimes if r == 'Bull'),
-            'Bear': sum(1 for r in regimes if r == 'Bear'),
-            'Sideways': sum(1 for r in regimes if r == 'Sideways')
+        # Consensus (exclude methods that explicitly report 'Insufficient Data')
+        methods = {
+            'moving_average_method': regime_ma,
+            'trend_method': regime_trend,
+            'volatility_method': regime_vol,
         }
-        
+        valid_regimes = [r for r in methods.values() if r in ('Bull', 'Bear', 'Sideways')]
+        if not valid_regimes:
+            valid_regimes = ['Sideways']
+
+        regime_count = {
+            'Bull': sum(1 for r in valid_regimes if r == 'Bull'),
+            'Bear': sum(1 for r in valid_regimes if r == 'Bear'),
+            'Sideways': sum(1 for r in valid_regimes if r == 'Sideways')
+        }
+
         final_regime = max(regime_count, key=regime_count.get)
-        confidence = regime_count[final_regime] / len(regimes) * 100
-        
+        confidence = regime_count[final_regime] / len(valid_regimes) * 100
+
+        # Reduce confidence slightly when volatility is expanding during a directional regime
+        vol_state = getattr(self, '_last_volatility_state', 'stable')
+        if vol_state == 'expanding' and final_regime in ('Bull', 'Bear'):
+            confidence = max(33.3, confidence * 0.85)
+
         # Find regime start date
         regime_start_date, duration_days = self._find_regime_start(final_regime)
-        
+
         return {
             'regime': final_regime,
             'confidence': round(confidence, 1),
             'reasoning': {
-                'moving_average_method': regime_ma,
-                'trend_method': regime_trend,
-                'volatility_method': regime_vol,
+                **methods,
+                'volatility_state': vol_state,
                 'consensus': final_regime
             },
             'regime_start_date': regime_start_date,
@@ -74,7 +86,7 @@ class MarketRegimeDetector:
             'characteristics': self._get_regime_characteristics(final_regime),
             'trading_recommendations': self._get_regime_recommendations(final_regime)
         }
-    
+
     def _detect_by_moving_average(self) -> str:
         """
         Moving Average method: Compare price to 50/200 MA.
@@ -82,106 +94,132 @@ class MarketRegimeDetector:
         Bear: Price < 50MA < 200MA
         Sideways: Everything else
         """
+        if len(self.price) < 200:
+            return 'Insufficient Data'
+
         sma_50 = self.price.rolling(window=50).mean()
         sma_200 = self.price.rolling(window=200).mean()
-        
+
         current_price = self.price.iloc[-1]
         sma_50_current = sma_50.iloc[-1]
         sma_200_current = sma_200.iloc[-1]
-        
+
+        if pd.isna(current_price) or pd.isna(sma_50_current) or pd.isna(sma_200_current):
+            return 'Insufficient Data'
+
         if current_price > sma_50_current > sma_200_current:
             return 'Bull'
         elif current_price < sma_50_current < sma_200_current:
             return 'Bear'
         else:
             return 'Sideways'
-    
+
     def _detect_by_trend(self) -> str:
-        """
-        Trend Analysis: Calculate momentum and slope.
-        """
-        # Calculate returns
-        returns = self.price.pct_change()
-        recent_returns = returns.tail(20).sum()  # 20-day return
-        
-        # Calculate slope of linear regression on last 50 days
+        """Trend Analysis: Calculate momentum and linear regression slope."""
+        if len(self.price) < 20:
+            return 'Insufficient Data'
+
+        returns = self.price.pct_change().dropna()
+        window_20 = self.price.tail(21)
+        if len(window_20) < 2 or window_20.iloc[0] <= 0:
+            return 'Insufficient Data'
+        recent_return = float(window_20.iloc[-1] / window_20.iloc[0] - 1.0)
+
         from scipy import stats
-        x = np.arange(len(self.price.tail(50)))
-        y = self.price.tail(50).values
-        
-        slope, intercept, r_value, p_value, std_err = stats.linregress(x, y)
-        
-        if recent_returns > 0.05 and slope > 0:  # Strong positive
+        tail_50 = self.price.tail(min(50, len(self.price))).dropna()
+        if len(tail_50) < 10:
+            return 'Insufficient Data'
+        x = np.arange(len(tail_50))
+        y = tail_50.values.astype(float)
+        slope, _intercept, _r_value, _p_value, _std_err = stats.linregress(x, y)
+
+        if recent_return > 0.05 and slope > 0:
             return 'Bull'
-        elif recent_returns < -0.05 and slope < 0:  # Strong negative
+        elif recent_return < -0.05 and slope < 0:
             return 'Bear'
         else:
             return 'Sideways'
-    
+
     def _detect_by_volatility(self) -> str:
         """
         Volatility-based detection.
-        Increasing volatility = Transition state
-        Stable volatility = Established regime
+        Expanding volatility indicates an unstable/transitional regime (Sideways).
+        Stable/contracting volatility confirms the prevailing price direction vs SMA 50.
         """
-        returns = self.price.pct_change()
-        
-        # Current volatility
+        if len(self.price) < 50:
+            self._last_volatility_state = 'unknown'
+            return 'Insufficient Data'
+
+        returns = self.price.pct_change().dropna()
         vol_recent = returns.tail(20).std()
-        vol_historical = returns.tail(100).std()
-        
-        # Direction
+        vol_historical = returns.tail(min(100, len(returns))).std()
+
         current_price = self.price.iloc[-1]
         sma_50 = self.price.rolling(50).mean().iloc[-1]
-        
+        if pd.isna(current_price) or pd.isna(sma_50):
+            self._last_volatility_state = 'unknown'
+            return 'Insufficient Data'
+
         if current_price > sma_50:
             direction = 'Bull'
         elif current_price < sma_50:
             direction = 'Bear'
         else:
             direction = 'Sideways'
-        
-        # Check volatility stability
-        if vol_recent > vol_historical * 1.2:  # Increasing volatility
-            # Transitional state - reduce confidence
+
+        if pd.isna(vol_recent) or pd.isna(vol_historical) or vol_historical <= 0:
+            self._last_volatility_state = 'stable'
+            return direction
+
+        if vol_recent > vol_historical * 1.25:
+            # Significantly expanding volatility signals transition/uncertainty
+            self._last_volatility_state = 'expanding'
+            return 'Sideways'
+        elif vol_recent < vol_historical * 0.8:
+            self._last_volatility_state = 'contracting'
             return direction
         else:
-            # Stable volatility - confirms direction
+            self._last_volatility_state = 'stable'
             return direction
-    
+
     def _find_regime_start(self, current_regime: str) -> Tuple[str, int]:
-        """
-        Find when current regime started.
-        
-        Returns:
-            (start_date, duration_in_days)
-        """
+        """Find when current regime started without IndexError or runaway Sideways scan."""
+        n = len(self.price)
+        if n == 0:
+            return '', 0
+
         sma_50 = self.price.rolling(window=50).mean()
         sma_200 = self.price.rolling(window=200).mean()
-        
-        # Scan backwards to find regime change
-        for i in range(len(self.price) - 1, max(len(self.price) - 252, 0), -1):
+        lookback_floor = max(n - 252, 0)
+        start_idx = lookback_floor
+
+        for i in range(n - 1, lookback_floor - 1, -1):
             price = self.price.iloc[i]
             ma50 = sma_50.iloc[i]
             ma200 = sma_200.iloc[i]
-            
-            if current_regime == 'Bull':
-                if not (price > ma50 > ma200):
-                    start_idx = i + 1
-                    break
-            elif current_regime == 'Bear':
-                if not (price < ma50 < ma200):
-                    start_idx = i + 1
-                    break
-            else:  # Sideways
-                start_idx = i
-        else:
-            start_idx = 0
-        
+
+            if pd.isna(price) or pd.isna(ma50) or pd.isna(ma200):
+                start_idx = min(i + 1, n - 1)
+                break
+
+            is_bull = bool(price > ma50 > ma200)
+            is_bear = bool(price < ma50 < ma200)
+
+            if current_regime == 'Bull' and not is_bull:
+                start_idx = min(i + 1, n - 1)
+                break
+            elif current_regime == 'Bear' and not is_bear:
+                start_idx = min(i + 1, n - 1)
+                break
+            elif current_regime == 'Sideways' and (is_bull or is_bear):
+                start_idx = min(i + 1, n - 1)
+                break
+            start_idx = i
+
         start_date = self.price.index[start_idx]
-        duration = len(self.price) - start_idx
-        
-        return str(start_date.date()), duration
+        duration = n - start_idx
+        start_str = str(start_date.date()) if hasattr(start_date, 'date') else str(start_date)
+        return start_str, int(duration)
     
     def _get_regime_characteristics(self, regime: str) -> Dict:
         """Get characteristics of the current regime."""
@@ -242,77 +280,90 @@ class MarketRegimeDetector:
     
     def predict_regime_shift(self) -> Dict:
         """
-        Predict potential regime shifts.
-        
-        Returns:
-            {
-                'probability_shift': float (0-100),
-                'potential_shift_to': str,
-                'early_warning_signals': list,
-                'timeframe': str
-            }
+        Predict potential regime shifts using normalized daily momentum rates
+        and directional signals specific to the current regime.
         """
-        # Calculate multiple momentum indicators
-        returns = self.price.pct_change()
-        
-        # Recent momentum
-        momentum_5d = returns.tail(5).sum()
-        momentum_20d = returns.tail(20).sum()
-        momentum_50d = returns.tail(50).sum()
-        
+        returns = self.price.pct_change().dropna()
+        if len(returns) < 20:
+            return {
+                'current_regime': self.detect_regime()['regime'],
+                'probability_shift': 0.0,
+                'potential_shift_to': 'Unknown',
+                'early_warning_signals': [],
+                'timeframe': 'Insufficient data',
+                'action': 'Continue monitoring'
+            }
+
+        # Average daily momentum (comparable across windows)
+        mom_5d_daily = float(returns.tail(5).mean())
+        mom_20d_daily = float(returns.tail(20).mean())
+
         # Volatility trend
         vol_5d = returns.tail(5).std()
         vol_20d = returns.tail(20).std()
-        vol_trend = (vol_5d - vol_20d) / vol_20d if vol_20d > 0 else 0
-        
-        # RSI
-        delta = returns
-        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-        rs = gain / loss
-        rsi = 100 - (100 / (1 + rs))
-        current_rsi = rsi.iloc[-1]
-        
-        # Shift probability calculation
-        shift_probability = 0
-        early_signals = []
-        
-        # Bull to Bear signals
-        if current_rsi > 70:
-            shift_probability += 20
-            early_signals.append("⚠️ RSI in overbought territory (>70)")
-        
-        if momentum_5d < momentum_20d and momentum_20d > 0:
-            shift_probability += 15
-            early_signals.append("📉 Momentum declining despite uptrend")
-        
-        if vol_trend > 0.1:
-            shift_probability += 10
-            early_signals.append("📈 Volatility increasing - potential regime shift")
-        
-        # Bear to Bull signals
-        if current_rsi < 30:
-            shift_probability += 20
-            early_signals.append("✅ RSI in oversold territory (<30)")
-        
-        if momentum_5d > momentum_20d and momentum_20d < 0:
-            shift_probability += 15
-            early_signals.append("📈 Momentum recovering despite downtrend")
-        
+        vol_trend = float((vol_5d - vol_20d) / vol_20d) if (pd.notna(vol_20d) and vol_20d > 0) else 0.0
+
+        # RSI (safe division when loss == 0)
+        gain = returns.where(returns > 0, 0).rolling(window=14).mean()
+        loss = (-returns.where(returns < 0, 0)).rolling(window=14).mean()
+        avg_gain = float(gain.iloc[-1]) if pd.notna(gain.iloc[-1]) else 0.0
+        avg_loss = float(loss.iloc[-1]) if pd.notna(loss.iloc[-1]) else 0.0
+        if avg_loss == 0 and avg_gain == 0:
+            current_rsi = 50.0
+        elif avg_loss == 0:
+            current_rsi = 100.0
+        else:
+            rs = avg_gain / avg_loss
+            current_rsi = 100.0 - (100.0 / (1.0 + rs))
+
         current_regime = self.detect_regime()['regime']
+        shift_probability = 0.0
+        early_signals = []
         potential_shift = self._get_opposite_regime(current_regime)
-        
-        # Determine timeframe
+
+        if current_regime == 'Bull':
+            if current_rsi > 70:
+                shift_probability += 25
+                early_signals.append("⚠️ RSI in overbought territory (>70)")
+            if mom_20d_daily > 0 and mom_5d_daily < mom_20d_daily * 0.5:
+                shift_probability += 20
+                early_signals.append("📉 Short-term daily momentum slowing vs 20-day trend")
+            if vol_trend > 0.25:
+                shift_probability += 15
+                early_signals.append("📈 Volatility expanding - potential pullback or transition")
+        elif current_regime == 'Bear':
+            if current_rsi < 30:
+                shift_probability += 25
+                early_signals.append("✅ RSI in oversold territory (<30)")
+            if mom_20d_daily < 0 and mom_5d_daily > mom_20d_daily * 0.5:
+                shift_probability += 20
+                early_signals.append("📈 Short-term daily momentum improving vs 20-day downtrend")
+            if vol_trend < -0.2:
+                shift_probability += 15
+                early_signals.append("📉 Volatility stabilizing - potential bottoming")
+        else:  # Sideways
+            if mom_5d_daily > 0.004:
+                shift_probability += 25
+                potential_shift = 'Bull'
+                early_signals.append("📈 Upward breakout momentum building")
+            elif mom_5d_daily < -0.004:
+                shift_probability += 25
+                potential_shift = 'Bear'
+                early_signals.append("📉 Downward breakdown momentum building")
+            if vol_trend > 0.25:
+                shift_probability += 20
+                early_signals.append("📈 Volatility expanding - range breakout risk")
+
         if shift_probability > 50:
             timeframe = "1-2 weeks"
         elif shift_probability > 30:
             timeframe = "2-4 weeks"
         else:
             timeframe = "1-3 months"
-        
+
         return {
             'current_regime': current_regime,
-            'probability_shift': round(min(100, shift_probability), 1),
+            'probability_shift': round(min(100.0, shift_probability), 1),
             'potential_shift_to': potential_shift,
             'early_warning_signals': early_signals,
             'timeframe': timeframe,

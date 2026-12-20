@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 # Indian timezone
 IST = pytz.timezone('Asia/Kolkata')
 
-# Complete Indian Indices Universe
+# Complete Indian Indices Universe (verified Yahoo Finance symbols)
 INDIAN_INDICES = {
     # Broad Market Indices
     "NIFTY_50": {
@@ -39,13 +39,13 @@ INDIAN_INDICES = {
         "description": "Top 100 companies from NIFTY 50 and NIFTY Next 50"
     },
     "NIFTY_200": {
-        "symbol": "NIFTY200.NS",
+        "symbol": "^CNX200",
         "name": "NIFTY 200",
         "category": "broad_market",
         "description": "Top 200 companies based on market cap"
     },
     "NIFTY_500": {
-        "symbol": "NIFTY500.NS",
+        "symbol": "^CRSLDX",
         "name": "NIFTY 500",
         "category": "broad_market",
         "description": "Broad market index covering 500 companies"
@@ -68,7 +68,7 @@ INDIAN_INDICES = {
         "category": "broad_market",
         "description": "BSE top 500 companies index"
     },
-    
+
     # Sectoral Indices
     "NIFTY_BANK": {
         "symbol": "^NSEBANK",
@@ -85,112 +85,112 @@ INDIAN_INDICES = {
         "description": "Index of IT sector stocks"
     },
     "NIFTY_PHARMA": {
-        "symbol": "NIFTYPHARMA.NS",
+        "symbol": "^CNXPHARMA",
         "name": "NIFTY PHARMA",
         "category": "sectoral",
         "sector": "Pharmaceuticals",
         "description": "Index of pharma sector stocks"
     },
     "NIFTY_AUTO": {
-        "symbol": "NIFTYAUTO.NS",
+        "symbol": "^CNXAUTO",
         "name": "NIFTY AUTO",
         "category": "sectoral",
         "sector": "Automobile",
         "description": "Index of auto sector stocks"
     },
     "NIFTY_FMCG": {
-        "symbol": "NIFTYFMCG.NS",
+        "symbol": "^CNXFMCG",
         "name": "NIFTY FMCG",
         "category": "sectoral",
         "sector": "FMCG",
         "description": "Index of FMCG sector stocks"
     },
     "NIFTY_METAL": {
-        "symbol": "NIFTYMETAL.NS",
+        "symbol": "^CNXMETAL",
         "name": "NIFTY METAL",
         "category": "sectoral",
         "sector": "Metals",
         "description": "Index of metal sector stocks"
     },
     "NIFTY_REALTY": {
-        "symbol": "NIFTYREALTY.NS",
+        "symbol": "^CNXREALTY",
         "name": "NIFTY REALTY",
         "category": "sectoral",
         "sector": "Realty",
         "description": "Index of real estate sector stocks"
     },
     "NIFTY_ENERGY": {
-        "symbol": "NIFTYENERGY.NS",
+        "symbol": "^CNXENERGY",
         "name": "NIFTY ENERGY",
         "category": "sectoral",
         "sector": "Energy",
         "description": "Index of energy sector stocks"
     },
     "NIFTY_INFRA": {
-        "symbol": "NIFTYINFRA.NS",
+        "symbol": "^CNXINFRA",
         "name": "NIFTY INFRA",
         "category": "sectoral",
         "sector": "Infrastructure",
         "description": "Index of infrastructure sector stocks"
     },
     "NIFTY_MEDIA": {
-        "symbol": "NIFTYMEDIA.NS",
+        "symbol": "^CNXMEDIA",
         "name": "NIFTY MEDIA",
         "category": "sectoral",
         "sector": "Media",
         "description": "Index of media sector stocks"
     },
     "NIFTY_PSU_BANK": {
-        "symbol": "NIFTYPSUBANK.NS",
+        "symbol": "^CNXPSUBANK",
         "name": "NIFTY PSU BANK",
         "category": "sectoral",
         "sector": "PSU Banking",
         "description": "Index of public sector bank stocks"
     },
     "NIFTY_PRIVATE_BANK": {
-        "symbol": "NIFTYPVTBANK.NS",
+        "symbol": "NIFTY_PVT_BANK.NS",
         "name": "NIFTY PRIVATE BANK",
         "category": "sectoral",
         "sector": "Private Banking",
         "description": "Index of private sector bank stocks"
     },
     "NIFTY_HEALTHCARE": {
-        "symbol": "NIFTYHEALTHCARE.NS",
+        "symbol": "NIFTY_HEALTHCARE.NS",
         "name": "NIFTY HEALTHCARE",
         "category": "sectoral",
         "sector": "Healthcare",
         "description": "Index of healthcare sector stocks"
     },
     "NIFTY_CONSUMPTION": {
-        "symbol": "NIFTYCONSUMPTION.NS",
+        "symbol": "^CNXCONSUM",
         "name": "NIFTY CONSUMPTION",
         "category": "sectoral",
         "sector": "Consumer Goods",
         "description": "Index of consumption sector stocks"
     },
     "NIFTY_COMMODITIES": {
-        "symbol": "NIFTYCOMMODITIES.NS",
+        "symbol": "^CNXCMDT",
         "name": "NIFTY COMMODITIES",
         "category": "sectoral",
         "sector": "Commodities",
         "description": "Index of commodity sector stocks"
     },
     "NIFTY_MNC": {
-        "symbol": "NIFTYMNC.NS",
+        "symbol": "^CNXMNC",
         "name": "NIFTY MNC",
         "category": "sectoral",
         "sector": "Multinational Corporations",
         "description": "Index of MNC stocks listed in India"
     },
     "NIFTY_PSE": {
-        "symbol": "NIFTYPSE.NS",
+        "symbol": "^CNXPSE",
         "name": "NIFTY PSE",
         "category": "sectoral",
         "sector": "Public Sector Enterprises",
         "description": "Index of public sector enterprise stocks"
     },
-    
-    # Volatility & Strategy Indices
+
+    # Volatility & Market Cap Indices
     "INDIA_VIX": {
         "symbol": "^INDIAVIX",
         "name": "INDIA VIX",
@@ -198,31 +198,31 @@ INDIAN_INDICES = {
         "description": "Volatility index for NIFTY 50"
     },
     "NIFTY_MIDCAP_50": {
-        "symbol": "NIFTYMIDCAP50.NS",
+        "symbol": "^NSEMDCP50",
         "name": "NIFTY MIDCAP 50",
         "category": "market_cap",
         "description": "Index of top 50 midcap companies"
     },
     "NIFTY_MIDCAP_100": {
-        "symbol": "NIFTYMIDCAP100.NS",
+        "symbol": "NIFTY_MIDCAP_100.NS",
         "name": "NIFTY MIDCAP 100",
         "category": "market_cap",
         "description": "Index of top 100 midcap companies"
     },
     "NIFTY_SMALLCAP_50": {
-        "symbol": "NIFTYSMALLCAP50.NS",
+        "symbol": "NIFTYSMLCAP50.NS",
         "name": "NIFTY SMALLCAP 50",
         "category": "market_cap",
         "description": "Index of top 50 smallcap companies"
     },
     "NIFTY_SMALLCAP_100": {
-        "symbol": "NIFTYSMALLCAP100.NS",
+        "symbol": "^CNXSC",
         "name": "NIFTY SMALLCAP 100",
         "category": "market_cap",
         "description": "Index of top 100 smallcap companies"
     },
     "NIFTY_NEXT_50": {
-        "symbol": "^NSMIDCP50",
+        "symbol": "^NSMIDCP",
         "name": "NIFTY NEXT 50",
         "category": "market_cap",
         "description": "Index of next 50 companies after NIFTY 50"
@@ -231,47 +231,79 @@ INDIAN_INDICES = {
 
 
 class IndianIndicesAnalyzer:
-    """Analyzer for Indian market indices with real-time data from yfinance"""
-    
-    def __init__(self, cache_duration: int = 300):
+    """Analyzer for Indian market indices with real-time data from yfinance and failure caching"""
+
+    def __init__(self, cache_duration: int = 300, failure_cache_duration: int = 300):
         """
         Args:
-            cache_duration: Cache duration in seconds (default 5 minutes)
+            cache_duration: Success cache duration in seconds (default 5 minutes)
+            failure_cache_duration: Negative cache duration for failed fetches (default 5 minutes)
         """
         self.cache_duration = cache_duration
-        self._cache = {}
-        self._cache_timestamps = {}
-    
+        self.failure_cache_duration = failure_cache_duration
+        self._cache: Dict[str, Dict] = {}
+        self._cache_timestamps: Dict[str, datetime] = {}
+        self._failure_timestamps: Dict[str, datetime] = {}
+
     def _is_cache_valid(self, key: str) -> bool:
-        """Check if cache is still valid"""
+        """Check if success cache entry is still valid"""
         if key not in self._cache_timestamps:
             return False
         elapsed = (datetime.now() - self._cache_timestamps[key]).total_seconds()
         return elapsed < self.cache_duration
-    
+
+    def _is_failure_cached(self, key: str) -> bool:
+        """Check if a recent failure is still within the negative-cache TTL"""
+        if key not in self._failure_timestamps:
+            return False
+        elapsed = (datetime.now() - self._failure_timestamps[key]).total_seconds()
+        return elapsed < self.failure_cache_duration
+
+    def _safe_float(self, val) -> Optional[float]:
+        if val is None:
+            return None
+        try:
+            f = float(val)
+            return f if np.isfinite(f) else None
+        except (TypeError, ValueError):
+            return None
+
     def _format_indian_number(self, value: float, suffix: str = "") -> str:
-        """Format number in Indian numbering system (Lakh, Crore)"""
-        if pd.isna(value) or value == 0:
+        """Format monetary number in Indian numbering system (Lakh, Crore)"""
+        if value is None or pd.isna(value) or value == 0:
             return "N/A"
-        
+
         abs_value = abs(value)
         sign = "-" if value < 0 else ""
-        
+
         if abs_value >= 10000000:  # >= 1 Crore
             return f"{sign}₹{abs_value/10000000:.2f} Cr{suffix}"
         elif abs_value >= 100000:  # >= 1 Lakh
             return f"{sign}₹{abs_value/100000:.2f} L{suffix}"
         else:
             return f"{sign}₹{abs_value:,.2f}{suffix}"
-    
+
     def _format_indian_price(self, value: float) -> str:
-        """Format price in Indian rupee format with comma separation"""
-        if pd.isna(value) or value == 0:
+        """Format index points using Indian comma grouping (XX,XX,XXX.XX) without rupee symbol."""
+        f = self._safe_float(value)
+        if f is None or f == 0:
             return "N/A"
-        
-        # Indian numbering system: X,XX,XXX.XX
-        value_str = f"{value:,.2f}"
-        return f"₹{value_str}"
+
+        sign = "-" if f < 0 else ""
+        int_part, dec_part = f"{abs(f):.2f}".split(".")
+        if len(int_part) > 3:
+            last3 = int_part[-3:]
+            rest = int_part[:-3]
+            groups = []
+            while len(rest) > 2:
+                groups.insert(0, rest[-2:])
+                rest = rest[:-2]
+            if rest:
+                groups.insert(0, rest)
+            formatted_int = ",".join(groups) + "," + last3
+        else:
+            formatted_int = int_part
+        return f"{sign}{formatted_int}.{dec_part}"
     
     def _determine_trend(self, change_pct: float, threshold: float = 0.1) -> str:
         """Determine trend direction based on % change"""
@@ -298,47 +330,77 @@ class IndianIndicesAnalyzer:
             logger.error(f"Unknown index key: {index_key}")
             return None
         
-        # Check cache first
+        # Check success cache first
         cache_key = f"index_{index_key}"
         if self._is_cache_valid(cache_key):
-            logger.info(f"Returning cached data for {index_key}")
             return self._cache[cache_key]
-        
+
+        # Negative cache: avoid repeatedly stalling on failing/unavailable upstream symbols
+        if self._is_failure_cached(cache_key):
+            if cache_key in self._cache:
+                stale_data = self._cache[cache_key].copy()
+                stale_data["data_stale"] = True
+                return stale_data
+            return None
+
         index_info = INDIAN_INDICES[index_key]
         symbol = index_info["symbol"]
-        
+
         try:
             ticker = yf.Ticker(symbol)
-            
-            # Fetch current data
-            info = ticker.info
+
+            # Fetch historical data (fall back to 5d for indices where Yahoo lacks 1y history)
             hist = ticker.history(period="1y")
-            
-            if hist.empty:
+            if hist is None or hist.empty:
+                hist = ticker.history(period="5d")
+
+            if hist is not None and not hist.empty and "Close" in hist.columns:
+                hist = hist.dropna(subset=["Close"])
+
+            # Fetch metadata independently so an info failure doesn't discard valid OHLCV
+            info = {}
+            try:
+                info = ticker.info or {}
+            except Exception as info_exc:
+                logger.debug(f"Metadata lookup failed for {symbol}: {info_exc}")
+
+            if hist is None or hist.empty:
                 logger.warning(f"No historical data for {symbol}")
+                self._failure_timestamps[cache_key] = datetime.now()
                 return None
-            
-            current_price = hist['Close'].iloc[-1]
-            previous_close = info.get('previousClose', hist['Close'].iloc[-2] if len(hist) > 1 else current_price)
-            
-            # Calculate metrics
-            change = current_price - previous_close
-            change_pct = (change / previous_close * 100) if previous_close != 0 else 0
-            
-            day_high = hist['High'].iloc[-1]
-            day_low = hist['Low'].iloc[-1]
-            week_52_high = hist['High'].max()
-            week_52_low = hist['Low'].min()
-            
-            volume = hist['Volume'].iloc[-1] if 'Volume' in hist.columns else None
-            
-            # Get today's open
-            today_open = hist['Open'].iloc[-1]
-            
-            # Determine trend
+
+            current_price = self._safe_float(hist['Close'].iloc[-1])
+            if current_price is None or current_price <= 0:
+                self._failure_timestamps[cache_key] = datetime.now()
+                return None
+
+            prev_close = (
+                self._safe_float(info.get('previousClose'))
+                or self._safe_float(info.get('regularMarketPreviousClose'))
+                or (self._safe_float(hist['Close'].iloc[-2]) if len(hist) > 1 else current_price)
+                or current_price
+            )
+
+            change = current_price - prev_close
+            change_pct = (change / prev_close * 100.0) if prev_close != 0 else 0.0
+
+            day_high = self._safe_float(hist['High'].iloc[-1]) or current_price
+            day_low = self._safe_float(hist['Low'].iloc[-1]) or current_price
+            today_open = self._safe_float(hist['Open'].iloc[-1]) or current_price
+
+            if len(hist) >= 20:
+                week_52_high = self._safe_float(hist['High'].max()) or day_high
+                week_52_low = self._safe_float(hist['Low'].min()) or day_low
+            else:
+                week_52_high = self._safe_float(info.get('fiftyTwoWeekHigh')) or self._safe_float(hist['High'].max()) or day_high
+                week_52_low = self._safe_float(info.get('fiftyTwoWeekLow')) or self._safe_float(hist['Low'].min()) or day_low
+
+            volume_raw = hist['Volume'].iloc[-1] if 'Volume' in hist.columns else None
+            volume = int(volume_raw) if (volume_raw is not None and pd.notna(volume_raw) and np.isfinite(float(volume_raw))) else None
+
+            market_cap = self._safe_float(info.get("marketCap"))
             trend = self._determine_trend(change_pct)
-            
-            # Build response
+
             result = {
                 "index_key": index_key,
                 "symbol": symbol,
@@ -350,37 +412,38 @@ class IndianIndicesAnalyzer:
                 "price_formatted": self._format_indian_price(current_price),
                 "change": round(change, 2),
                 "change_pct": round(change_pct, 2),
-                "previous_close": round(previous_close, 2),
+                "previous_close": round(prev_close, 2),
                 "open": round(today_open, 2),
                 "day_high": round(day_high, 2),
                 "day_low": round(day_low, 2),
                 "week_52_high": round(week_52_high, 2),
                 "week_52_low": round(week_52_low, 2),
-                "volume": int(volume) if volume and not pd.isna(volume) else None,
-                "market_cap": info.get("marketCap", None),
-                "market_cap_formatted": self._format_indian_number(info.get("marketCap", 0)) if info.get("marketCap") else None,
+                "volume": volume,
+                "market_cap": market_cap,
+                "market_cap_formatted": self._format_indian_number(market_cap) if market_cap else None,
+                "history_bars": int(len(hist)),
                 "trend": trend,
                 "timestamp": datetime.now(IST).isoformat(),
                 "data_stale": False
             }
-            
-            # Cache the result
+
             self._cache[cache_key] = result
             self._cache_timestamps[cache_key] = datetime.now()
-            
+            self._failure_timestamps.pop(cache_key, None)
+
             logger.info(f"Successfully fetched data for {index_key}: {current_price}")
             return result
-            
+
         except Exception as e:
             logger.error(f"Error fetching data for {symbol}: {str(e)}")
-            
-            # Try to return stale cache if available
+            self._failure_timestamps[cache_key] = datetime.now()
+
             if cache_key in self._cache:
                 logger.warning(f"Returning stale cache for {index_key}")
                 stale_data = self._cache[cache_key].copy()
                 stale_data["data_stale"] = True
                 return stale_data
-            
+
             return None
     
     def fetch_all_indices(self) -> List[Dict]:
@@ -473,27 +536,22 @@ class IndianIndicesAnalyzer:
     
     def get_market_overview(self) -> Dict:
         """
-        Get overall market overview with key indices
-        
-        Returns:
-            Dict with market overview data
+        Get overall market overview with key indices without duplicate upstream fetches.
         """
-        nifty = self.fetch_index_data("NIFTY_50")
-        sensex = self.fetch_index_data("SENSEX")
-        nifty_bank = self.fetch_index_data("NIFTY_BANK")
-        india_vix = self.fetch_index_data("INDIA_VIX")
-        
-        # Calculate market breadth
         all_indices = self.fetch_all_indices()
+        by_key = {idx["index_key"]: idx for idx in all_indices}
+
         advancing = len([idx for idx in all_indices if idx["change_pct"] > 0])
         declining = len([idx for idx in all_indices if idx["change_pct"] < 0])
         unchanged = len([idx for idx in all_indices if idx["change_pct"] == 0])
-        
+
         return {
-            "nifty_50": nifty,
-            "sensex": sensex,
-            "nifty_bank": nifty_bank,
-            "india_vix": india_vix,
+            "nifty_50": by_key.get("NIFTY_50"),
+            "sensex": by_key.get("SENSEX"),
+            "nifty_bank": by_key.get("NIFTY_BANK"),
+            "india_vix": by_key.get("INDIA_VIX"),
+            "indices_fetched": len(all_indices),
+            "indices_total": len(INDIAN_INDICES),
             "market_breadth": {
                 "advancing": advancing,
                 "declining": declining,

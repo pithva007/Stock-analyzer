@@ -720,12 +720,23 @@
 
                 const actualTickers = data.tickers || tickers;
 
+                const esc = (window.auth && window.auth.escapeHtml) ? window.auth.escapeHtml : (s => String(s ?? ''));
+                const fmtNum = (v, d, suffix = '') => (typeof v === 'number' && Number.isFinite(v)) ? `${v.toFixed(d)}${suffix}` : 'N/A';
+
                 let html = '<h3 class="font-bold text-lg mb-3">Stock Comparison Results</h3>';
 
-                // Winner badge
+                // Summary badges (separated best value vs best performance vs overall top pick)
+                html += '<div class="flex flex-wrap gap-2 mb-4">';
                 if (data.recommended_stock) {
-                    html += `<div class="mb-4"><span class="badge badge-green">🏆 Recommended: ${data.recommended_stock.replace('.NS', '')}</span></div>`;
+                    html += `<span class="badge badge-green">🏆 Overall Top: ${esc(data.recommended_stock.replace('.NS', '').replace('.BO', ''))}</span>`;
                 }
+                if (data.summary?.best_value) {
+                    html += `<span class="badge badge-blue">💎 Best Value: ${esc(data.summary.best_value.replace('.NS', '').replace('.BO', ''))}</span>`;
+                }
+                if (data.summary?.best_performance) {
+                    html += `<span class="badge badge-yellow">🚀 Best Performance: ${esc(data.summary.best_performance.replace('.NS', '').replace('.BO', ''))}</span>`;
+                }
+                html += '</div>';
 
                 // Comparison table
                 html += '<div class="overflow-x-auto"><table class="w-full text-sm"><thead><tr class="text-left border-b-2 border-blue-600">';
@@ -733,17 +744,17 @@
 
                 for (const ticker of actualTickers) {
                     const f = data.fundamentals?.[ticker] || {};
-                    const displayName = ticker.replace('.NS', '').replace('.BO', '');
+                    const displayName = esc(ticker.replace('.NS', '').replace('.BO', ''));
                     const isWinner = ticker === data.recommended_stock;
                     const rowClass = isWinner ? 'bg-green-900/20 font-medium' : '';
 
                     html += `<tr class="${rowClass} border-b border-gray-800">`;
                     html += `<td class="py-3">${isWinner ? '🏆 ' : ''}${displayName}</td>`;
-                    html += `<td class="text-blue-400">₹${(f.price || 0).toFixed(2)}</td>`;
-                    html += `<td>${(f.pe_ratio || 0).toFixed(1)}</td>`;
-                    html += `<td class="${(f.roe || 0) > 15 ? 'text-green-400' : 'text-gray-400'}">${(f.roe || 0).toFixed(1)}%</td>`;
-                    html += `<td>${(f.pb_ratio || 0).toFixed(2)}</td>`;
-                    html += `<td>${(f.dividend_yield || 0).toFixed(2)}%</td>`;
+                    html += `<td class="text-blue-400">${typeof f.price === 'number' ? '₹' + f.price.toFixed(2) : 'N/A'}</td>`;
+                    html += `<td>${fmtNum(f.pe_ratio, 1)}</td>`;
+                    html += `<td class="${(f.roe || 0) > 15 ? 'text-green-400' : 'text-gray-400'}">${fmtNum(f.roe, 1, '%')}</td>`;
+                    html += `<td>${fmtNum(f.pb_ratio, 2)}</td>`;
+                    html += `<td>${fmtNum(f.dividend_yield, 2, '%')}</td>`;
                     html += '</tr>';
                 }
                 html += '</tbody></table></div>';
@@ -755,11 +766,11 @@
 
                     for (const ticker of actualTickers) {
                         const r = data.risk[ticker] || {};
-                        const displayName = ticker.replace('.NS', '').replace('.BO', '');
+                        const displayName = esc(ticker.replace('.NS', '').replace('.BO', ''));
                         html += `<div class="border border-gray-700 rounded p-2">
                             <div class="font-medium mb-1">${displayName}</div>
-                            <div class="text-gray-400">Vol: ${(r.volatility || 0).toFixed(1)}%</div>
-                            <div class="text-gray-400">Sharpe: ${(r.sharpe_ratio || 0).toFixed(2)}</div>
+                            <div class="text-gray-400">Vol: ${fmtNum(r.volatility, 1, '%')}</div>
+                            <div class="text-gray-400">Sharpe: ${fmtNum(r.sharpe_ratio, 2)}</div>
                         </div>`;
                     }
                     html += '</div></div>';
@@ -800,16 +811,21 @@
                     throw new Error(msg);
                 }
                 const perfClass = data.performance_rating === 'Excellent' || data.performance_rating === 'Good' ? 'badge-green' : data.performance_rating === 'Poor' ? 'badge-red' : 'badge-yellow';
+                const pfText = data.profit_factor_infinite ? '∞' : (typeof data.profit_factor === 'number' ? data.profit_factor.toFixed(2) : 'N/A');
+                const assumptions = data.execution_assumptions || {};
                 let html = `<h3 class="font-bold text-lg mb-3">Backtest Results</h3>
                 <div class="mb-4"><span class="badge ${perfClass}">${data.performance_rating || 'N/A'}</span></div>
                 <div class="grid-2">
-                    <div class="metric"><span class="metric-label">Total Return</span><div class="metric-value ${data.total_return >= 0 ? 'text-green-400' : 'text-red-400'}">${data.total_return?.toFixed(1) || 0}%</div></div>
-                    <div class="metric"><span class="metric-label">CAGR</span><div class="metric-value">${data.cagr?.toFixed(1) || 0}%</div></div>
-                    <div class="metric"><span class="metric-label">Sharpe Ratio</span><div class="metric-value">${data.sharpe_ratio?.toFixed(2) || 0}</div></div>
-                    <div class="metric"><span class="metric-label">Max Drawdown</span><div class="metric-value text-red-400">${data.max_drawdown?.toFixed(1) || 0}%</div></div>
-                    <div class="metric"><span class="metric-label">Win Rate</span><div class="metric-value">${data.win_rate?.toFixed(1) || 0}%</div></div>
+                    <div class="metric"><span class="metric-label">Total Return (Net)</span><div class="metric-value ${data.total_return >= 0 ? 'text-green-400' : 'text-red-400'}">${typeof data.total_return === 'number' ? data.total_return.toFixed(1) : '0.0'}%</div></div>
+                    <div class="metric"><span class="metric-label">CAGR</span><div class="metric-value">${typeof data.cagr === 'number' ? data.cagr.toFixed(1) : '0.0'}%</div></div>
+                    <div class="metric"><span class="metric-label">Sharpe Ratio (rf=${assumptions.risk_free_rate_pct ?? 6}%)</span><div class="metric-value">${typeof data.sharpe_ratio === 'number' ? data.sharpe_ratio.toFixed(2) : '0.00'}</div></div>
+                    <div class="metric"><span class="metric-label">Max Drawdown</span><div class="metric-value text-red-400">${typeof data.max_drawdown === 'number' ? data.max_drawdown.toFixed(1) : '0.0'}%</div></div>
+                    <div class="metric"><span class="metric-label">Win Rate</span><div class="metric-value">${typeof data.win_rate === 'number' ? data.win_rate.toFixed(1) : '0.0'}%</div></div>
+                    <div class="metric"><span class="metric-label">Profit Factor</span><div class="metric-value">${pfText}</div></div>
                     <div class="metric"><span class="metric-label">Total Trades</span><div class="metric-value">${data.total_trades || 0}</div></div>
-                </div>`;
+                    <div class="metric"><span class="metric-label">Total Costs</span><div class="metric-value">₹${typeof data.total_commission === 'number' ? data.total_commission.toFixed(2) : '0.00'}</div></div>
+                </div>
+                <div class="mt-3 text-xs text-gray-500">Execution: ${assumptions.execution_model || 'next_bar_open'} | Commission: ${assumptions.commission_pct_per_side ?? 0.1}%/side | Slippage: ${assumptions.slippage_pct_per_side ?? 0.05}%/side</div>`;
                 document.getElementById('back-result').innerHTML = html;
             } catch (e) {
                 const safeMsg = (window.auth && window.auth.escapeHtml) ? window.auth.escapeHtml(e.message) : e.message;
@@ -944,6 +960,20 @@
         let volumeChart = null;
         let candlestickSeries = null;
         let volumeSeries = null;
+        let volumeByTime = new Map();
+        let isSyncingTimeRange = false;
+        let crosshairSubscribed = false;
+
+        function formatChartTimeKey(timeValue) {
+            if (!timeValue) return '';
+            if (typeof timeValue === 'string' || typeof timeValue === 'number') return String(timeValue);
+            if (typeof timeValue === 'object' && timeValue.year && timeValue.month && timeValue.day) {
+                const m = String(timeValue.month).padStart(2, '0');
+                const d = String(timeValue.day).padStart(2, '0');
+                return `${timeValue.year}-${m}-${d}`;
+            }
+            return String(timeValue);
+        }
 
         async function loadChart() {
             const ticker = document.getElementById('chart-ticker').value.trim().toUpperCase();
@@ -1005,15 +1035,29 @@
                     height: 120
                 });
 
-                // Sync time scales
+                // Sync time scales with null and re-entrancy guards
                 priceChart.timeScale().subscribeVisibleTimeRangeChange(() => {
+                    if (isSyncingTimeRange) return;
                     const timeRange = priceChart.timeScale().getVisibleRange();
-                    volumeChart.timeScale().setVisibleRange(timeRange);
+                    if (!timeRange) return;
+                    isSyncingTimeRange = true;
+                    try {
+                        volumeChart.timeScale().setVisibleRange(timeRange);
+                    } finally {
+                        isSyncingTimeRange = false;
+                    }
                 });
 
                 volumeChart.timeScale().subscribeVisibleTimeRangeChange(() => {
+                    if (isSyncingTimeRange) return;
                     const timeRange = volumeChart.timeScale().getVisibleRange();
-                    priceChart.timeScale().setVisibleRange(timeRange);
+                    if (!timeRange) return;
+                    isSyncingTimeRange = true;
+                    try {
+                        priceChart.timeScale().setVisibleRange(timeRange);
+                    } finally {
+                        isSyncingTimeRange = false;
+                    }
                 });
 
                 // Handle window resize
@@ -1050,6 +1094,13 @@
                 priceScaleId: ''
             });
 
+            // Build volume lookup map keyed by time because volumeSeries belongs to volumeChart
+            // (so param.seriesData.get(volumeSeries) on priceChart is always undefined).
+            volumeByTime = new Map();
+            for (const d of data.data) {
+                volumeByTime.set(formatChartTimeKey(d.time), d.volume);
+            }
+
             // Set data
             candlestickSeries.setData(data.data.map(d => ({
                 time: d.time,
@@ -1077,59 +1128,74 @@
         }
 
         function addChartTooltip(chartData) {
-            // Remove existing tooltip if any
-            const existingTooltip = document.getElementById('chart-tooltip');
-            if (existingTooltip) existingTooltip.remove();
+            const chartContainer = document.getElementById('chart-container');
+            if (!chartContainer || !priceChart) return;
+            if (getComputedStyle(chartContainer).position === 'static') {
+                chartContainer.style.position = 'relative';
+            }
 
-            const tooltip = document.createElement('div');
-            tooltip.id = 'chart-tooltip';
-            tooltip.style.cssText = `
-                position: absolute;
-                display: none;
-                padding: 10px;
-                background: rgba(0, 0, 0, 0.9);
-                color: white;
-                border-radius: 6px;
-                font-size: 12px;
-                pointer-events: none;
-                z-index: 1000;
-                box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
-                border: 1px solid #2d3748;
-            `;
-            document.getElementById('chart-container').appendChild(tooltip);
+            let tooltip = document.getElementById('chart-tooltip');
+            if (!tooltip) {
+                tooltip = document.createElement('div');
+                tooltip.id = 'chart-tooltip';
+                tooltip.style.cssText = `
+                    position: absolute;
+                    display: none;
+                    padding: 10px;
+                    background: rgba(0, 0, 0, 0.9);
+                    color: white;
+                    border-radius: 6px;
+                    font-size: 12px;
+                    pointer-events: none;
+                    z-index: 1000;
+                    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+                    border: 1px solid #2d3748;
+                `;
+                chartContainer.appendChild(tooltip);
+            }
+
+            if (crosshairSubscribed) return;
+            crosshairSubscribed = true;
 
             priceChart.subscribeCrosshairMove((param) => {
+                const activeTooltip = document.getElementById('chart-tooltip');
+                if (!activeTooltip || !candlestickSeries) return;
+
                 if (!param.time || !param.point || param.point.x < 0 || param.point.y < 0) {
-                    tooltip.style.display = 'none';
+                    activeTooltip.style.display = 'none';
                     return;
                 }
 
                 const candleData = param.seriesData.get(candlestickSeries);
-                const volumeData = param.seriesData.get(volumeSeries);
-
-                if (candleData && volumeData) {
-                    const change = candleData.close - candleData.open;
-                    const changePercent = (change / candleData.open * 100);
-                    const changeSymbol = change >= 0 ? '+' : '';
-                    const changeColor = change >= 0 ? '#26a69a' : '#ef5350';
-
-                    tooltip.innerHTML = `
-                        <div style="font-weight: bold; margin-bottom: 6px; color: #ffffff; font-size: 13px;">${param.time}</div>
-                        <div style="margin-bottom: 2px;"><span style="color: #94a3b8;">O:</span> ₹${candleData.open.toFixed(2)}</div>
-                        <div style="margin-bottom: 2px;"><span style="color: #94a3b8;">H:</span> ₹${candleData.high.toFixed(2)}</div>
-                        <div style="margin-bottom: 2px;"><span style="color: #94a3b8;">L:</span> ₹${candleData.low.toFixed(2)}</div>
-                        <div style="margin-bottom: 4px;"><span style="color: #94a3b8;">C:</span> ₹${candleData.close.toFixed(2)}</div>
-                        <div style="margin-bottom: 4px; padding-top: 4px; border-top: 1px solid #2d3748;"><span style="color: #94a3b8;">Vol:</span> ${volumeData.value.toLocaleString()}</div>
-                        <div style="color: ${changeColor}; font-weight: 600;">${changeSymbol}₹${Math.abs(change).toFixed(2)} (${changeSymbol}${changePercent.toFixed(2)}%)</div>
-                    `;
-
-                    const chartContainer = document.getElementById('chart-container');
-                    const containerRect = chartContainer.getBoundingClientRect();
-
-                    tooltip.style.left = Math.min(param.point.x + 10, containerRect.width - 180) + 'px';
-                    tooltip.style.top = Math.max(param.point.y + 10, 10) + 'px';
-                    tooltip.style.display = 'block';
+                if (!candleData) {
+                    activeTooltip.style.display = 'none';
+                    return;
                 }
+
+                const timeKey = formatChartTimeKey(param.time);
+                const volumeVal = volumeByTime.get(timeKey);
+                const volumeText = Number.isFinite(volumeVal) ? volumeVal.toLocaleString('en-IN') : 'N/A';
+
+                const change = candleData.close - candleData.open;
+                const changePercent = candleData.open !== 0 ? (change / candleData.open * 100) : 0;
+                const changeSymbol = change >= 0 ? '+' : '';
+                const changeColor = change >= 0 ? '#26a69a' : '#ef5350';
+                const esc = (window.auth && window.auth.escapeHtml) ? window.auth.escapeHtml : (s => String(s ?? ''));
+
+                activeTooltip.innerHTML = `
+                    <div style="font-weight: bold; margin-bottom: 6px; color: #ffffff; font-size: 13px;">${esc(timeKey)}</div>
+                    <div style="margin-bottom: 2px;"><span style="color: #94a3b8;">O:</span> ₹${candleData.open.toFixed(2)}</div>
+                    <div style="margin-bottom: 2px;"><span style="color: #94a3b8;">H:</span> ₹${candleData.high.toFixed(2)}</div>
+                    <div style="margin-bottom: 2px;"><span style="color: #94a3b8;">L:</span> ₹${candleData.low.toFixed(2)}</div>
+                    <div style="margin-bottom: 4px;"><span style="color: #94a3b8;">C:</span> ₹${candleData.close.toFixed(2)}</div>
+                    <div style="margin-bottom: 4px; padding-top: 4px; border-top: 1px solid #2d3748;"><span style="color: #94a3b8;">Vol:</span> ${esc(volumeText)}</div>
+                    <div style="color: ${changeColor}; font-weight: 600;">${changeSymbol}₹${Math.abs(change).toFixed(2)} (${changeSymbol}${changePercent.toFixed(2)}%)</div>
+                `;
+
+                const containerRect = chartContainer.getBoundingClientRect();
+                activeTooltip.style.left = Math.min(param.point.x + 10, Math.max(10, containerRect.width - 180)) + 'px';
+                activeTooltip.style.top = Math.max(param.point.y + 10, 10) + 'px';
+                activeTooltip.style.display = 'block';
             });
         }
 

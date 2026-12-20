@@ -80,6 +80,11 @@ temp/
 !requirements.txt
 /Data/
 
+# Ignore cached ML market data parquet files (preserve trained checkpoints & manifest)
+ml_prediction/data/storage/*.parquet
+!ml_prediction/models/checkpoints/
+!ml_prediction/models/checkpoints/*
+
 # OS
 Thumbs.db
 .DS_Store

@@ -5,16 +5,23 @@ Combines RSI, MACD, Moving Averages with ML confidence scores
 
 import pandas as pd
 import numpy as np
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 import logging
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def _is_finite(val) -> bool:
+    try:
+        return val is not None and bool(np.isfinite(float(val)))
+    except (TypeError, ValueError):
+        return False
+
+
 class TradingSignalEngine:
     """Generate trading signals with confidence levels and explanations."""
-    
+
     def __init__(self, df: pd.DataFrame):
         """
         Args:
@@ -22,232 +29,360 @@ class TradingSignalEngine:
         """
         self.df = df.copy()
         self.signal_factors = {}
-        
+
     def calculate_rsi_signal(self) -> Tuple[str, float]:
         """
         RSI-based signal: overbought/oversold detection
-        Returns: (signal, confidence)
+        Returns: (signal, strength in [0, 1])
         """
-        if 'RSI' not in self.df.columns:
+        if 'RSI' not in self.df.columns or len(self.df) < 1:
             return 'HOLD', 0.0
-        
+
         rsi = self.df['RSI'].iloc[-1]
-        confidence = 0.0
-        signal = 'HOLD'
-        
+        if not _is_finite(rsi):
+            self.signal_factors['rsi'] = {
+                'value': None,
+                'signal': 'HOLD',
+                'confidence': 0.0,
+                'explanation': 'RSI unavailable (insufficient data)'
+            }
+            return 'HOLD', 0.0
+
+        rsi = float(rsi)
         if rsi < 30:  # Oversold
             signal = 'BUY'
-            confidence = (30 - rsi) / 30  # Stronger when RSI < 15
+            confidence = min(1.0, max(0.3, (30 - rsi) / 30 * 0.7 + 0.3))
         elif rsi > 70:  # Overbought
             signal = 'SELL'
-            confidence = (rsi - 70) / 30  # Stronger when RSI > 85
+            confidence = min(1.0, max(0.3, (rsi - 70) / 30 * 0.7 + 0.3))
         else:
             signal = 'HOLD'
-            confidence = 0.3
-        
+            # Strongest neutral conviction right at 50, lower near 30/70 thresholds
+            confidence = max(0.3, 1.0 - abs(rsi - 50) / 25 * 0.6)
+
         self.signal_factors['rsi'] = {
-            'value': rsi,
+            'value': round(rsi, 2),
             'signal': signal,
-            'confidence': confidence,
+            'confidence': round(confidence, 3),
             'explanation': f"RSI at {rsi:.1f} ({'oversold' if rsi < 30 else 'overbought' if rsi > 70 else 'neutral'})"
         }
-        
+
         return signal, confidence
-    
+
     def calculate_macd_signal(self) -> Tuple[str, float]:
         """
         MACD-based signal: Moving average crossover
-        Returns: (signal, confidence)
+        Returns: (signal, strength in [0, 1])
         """
-        if 'MACD' not in self.df.columns or 'MACD_Signal' not in self.df.columns:
+        if (
+            'MACD' not in self.df.columns
+            or 'MACD_Signal' not in self.df.columns
+            or len(self.df) < 2
+        ):
             return 'HOLD', 0.0
-        
+
         macd = self.df['MACD'].iloc[-1]
         macd_signal_line = self.df['MACD_Signal'].iloc[-1]
         prev_macd = self.df['MACD'].iloc[-2]
         prev_signal = self.df['MACD_Signal'].iloc[-2]
-        
-        # Check for crossover
+
+        if not all(_is_finite(v) for v in (macd, macd_signal_line, prev_macd, prev_signal)):
+            self.signal_factors['macd'] = {
+                'value': None,
+                'signal': 'HOLD',
+                'confidence': 0.0,
+                'explanation': 'MACD unavailable (insufficient data)'
+            }
+            return 'HOLD', 0.0
+
+        macd = float(macd)
+        macd_signal_line = float(macd_signal_line)
         current_diff = macd - macd_signal_line
-        prev_diff = prev_macd - prev_signal
-        
+        prev_diff = float(prev_macd) - float(prev_signal)
+
         signal = 'HOLD'
-        confidence = 0.3
-        
-        if prev_diff < 0 and current_diff > 0:  # Golden cross
+        confidence = 0.5
+
+        scale = abs(macd) + abs(macd_signal_line) + 1e-6
+        if prev_diff <= 0 and current_diff > 0:  # Bullish crossover
             signal = 'BUY'
-            confidence = min(0.4, abs(current_diff) / (abs(macd) + 1e-6))
-        elif prev_diff > 0 and current_diff < 0:  # Death cross
+            confidence = min(0.95, max(0.5, 0.5 + abs(current_diff) / scale))
+        elif prev_diff >= 0 and current_diff < 0:  # Bearish crossover
             signal = 'SELL'
-            confidence = min(0.4, abs(current_diff) / (abs(macd) + 1e-6))
-        
+            confidence = min(0.95, max(0.5, 0.5 + abs(current_diff) / scale))
+
         self.signal_factors['macd'] = {
-            'value': macd,
+            'value': round(macd, 4),
+            'signal_line': round(macd_signal_line, 4),
             'signal': signal,
-            'confidence': confidence,
-            'explanation': f"MACD {'golden cross' if signal == 'BUY' else 'death cross' if signal == 'SELL' else 'neutral'}"
+            'confidence': round(confidence, 3),
+            'explanation': f"MACD {'bullish crossover' if signal == 'BUY' else 'bearish crossover' if signal == 'SELL' else 'neutral (no crossover)'}"
         }
-        
+
         return signal, confidence
-    
+
     def calculate_ma_signal(self) -> Tuple[str, float]:
         """
-        Moving average trend signal: Golden cross (50/200)
-        Returns: (signal, confidence)
+        Moving average trend signal: 50/200 alignment
+        Returns: (signal, strength in [0, 1])
         """
-        if 'SMA_50' not in self.df.columns or 'SMA_200' not in self.df.columns:
+        if (
+            'SMA_50' not in self.df.columns
+            or 'SMA_200' not in self.df.columns
+            or len(self.df) < 1
+        ):
             return 'HOLD', 0.0
-        
+
         current_price = self.df['Close'].iloc[-1]
         sma_50 = self.df['SMA_50'].iloc[-1]
         sma_200 = self.df['SMA_200'].iloc[-1]
-        
+
+        if not all(_is_finite(v) for v in (current_price, sma_50, sma_200)) or float(sma_200) <= 0:
+            self.signal_factors['moving_average'] = {
+                'price': round(float(current_price), 2) if _is_finite(current_price) else None,
+                'sma_50': None,
+                'sma_200': None,
+                'signal': 'HOLD',
+                'confidence': 0.0,
+                'explanation': 'Moving averages unavailable (need 200 bars)'
+            }
+            return 'HOLD', 0.0
+
+        current_price = float(current_price)
+        sma_50 = float(sma_50)
+        sma_200 = float(sma_200)
+
         signal = 'HOLD'
-        confidence = 0.3
-        
-        # Price above all MAs = Strong uptrend
+        confidence = 0.5
+
         if current_price > sma_50 > sma_200:
             signal = 'BUY'
             distance_pct = (current_price - sma_200) / sma_200
-            confidence = min(0.35, distance_pct)
-        # Price below all MAs = Strong downtrend
+            confidence = min(0.95, max(0.5, 0.5 + distance_pct * 2.5))
         elif current_price < sma_50 < sma_200:
             signal = 'SELL'
             distance_pct = (sma_200 - current_price) / sma_200
-            confidence = min(0.35, distance_pct)
-        
+            confidence = min(0.95, max(0.5, 0.5 + distance_pct * 2.5))
+
         self.signal_factors['moving_average'] = {
-            'price': current_price,
-            'sma_50': sma_50,
-            'sma_200': sma_200,
+            'price': round(current_price, 2),
+            'sma_50': round(sma_50, 2),
+            'sma_200': round(sma_200, 2),
             'signal': signal,
-            'confidence': confidence,
+            'confidence': round(confidence, 3),
             'explanation': f"Price in {'uptrend' if signal == 'BUY' else 'downtrend' if signal == 'SELL' else 'consolidation'}"
         }
-        
+
         return signal, confidence
-    
+
     def calculate_momentum_signal(self) -> Tuple[str, float]:
         """
-        Momentum signal: Price velocity
-        Returns: (signal, confidence)
+        Momentum signal: compounded 5-day and 20-day price returns
+        Returns: (signal, strength in [0, 1])
         """
-        returns = self.df['Close'].pct_change()
-        momentum_5d = returns.tail(5).sum()
-        momentum_20d = returns.tail(20).sum()
-        
+        if 'Close' not in self.df.columns or len(self.df) < 6:
+            return 'HOLD', 0.0
+
+        closes = self.df['Close']
+        c_now = closes.iloc[-1]
+        c_5 = closes.iloc[-6]
+        c_20 = closes.iloc[-21] if len(closes) >= 21 else closes.iloc[0]
+
+        if not all(_is_finite(v) for v in (c_now, c_5, c_20)) or float(c_5) <= 0 or float(c_20) <= 0:
+            self.signal_factors['momentum'] = {
+                'momentum_5d': None,
+                'momentum_20d': None,
+                'signal': 'HOLD',
+                'confidence': 0.0,
+                'explanation': 'Momentum unavailable (insufficient data)'
+            }
+            return 'HOLD', 0.0
+
+        momentum_5d = float(c_now) / float(c_5) - 1.0
+        momentum_20d = float(c_now) / float(c_20) - 1.0
+
         signal = 'HOLD'
-        confidence = 0.25
-        
-        if momentum_5d > 0.05 and momentum_20d > 0.03:  # Strong positive
+        confidence = 0.5
+
+        if momentum_5d > 0.03 and momentum_20d > 0.03:
             signal = 'BUY'
-            confidence = min(0.3, momentum_5d * 2)
-        elif momentum_5d < -0.05 and momentum_20d < -0.03:  # Strong negative
+            confidence = min(0.95, max(0.5, 0.5 + (momentum_5d + momentum_20d) * 2.0))
+        elif momentum_5d < -0.03 and momentum_20d < -0.03:
             signal = 'SELL'
-            confidence = min(0.3, abs(momentum_5d) * 2)
-        
+            confidence = min(0.95, max(0.5, 0.5 + (abs(momentum_5d) + abs(momentum_20d)) * 2.0))
+
         self.signal_factors['momentum'] = {
-            'momentum_5d': momentum_5d,
-            'momentum_20d': momentum_20d,
+            'momentum_5d': round(momentum_5d, 4),
+            'momentum_20d': round(momentum_20d, 4),
             'signal': signal,
-            'confidence': confidence,
-            'explanation': f"Momentum {'positive' if momentum_5d > 0 else 'negative'}"
+            'confidence': round(confidence, 3),
+            'explanation': f"5d: {momentum_5d*100:+.2f}%, 20d: {momentum_20d*100:+.2f}%"
         }
-        
+
         return signal, confidence
-    
+
     def calculate_volatility_adjusted_confidence(self) -> float:
         """
-        Adjust confidence based on volatility
-        High volatility = lower confidence; Low volatility = higher confidence
+        Adjust confidence based on volatility (ATR / Close).
+        High volatility = lower confidence; Low volatility = slightly higher confidence.
         """
-        if 'ATR' not in self.df.columns:
+        if 'ATR' not in self.df.columns or 'Close' not in self.df.columns or len(self.df) < 1:
             return 1.0
-        
+
         atr = self.df['ATR'].iloc[-1]
         close = self.df['Close'].iloc[-1]
-        volatility_pct = atr / close
-        
-        if volatility_pct < 0.02:  # Very low volatility
-            return 1.15
-        elif volatility_pct > 0.05:  # High volatility
-            return 0.75
-        else:  # Normal
+        if not (_is_finite(atr) and _is_finite(close)) or float(close) <= 0 or float(atr) < 0:
             return 1.0
-    
-    def generate_signal(self, ml_confidence: float = 0.5) -> Dict:
+
+        volatility_pct = float(atr) / float(close)
+
+        if volatility_pct < 0.02:
+            return 1.1
+        elif volatility_pct > 0.05:
+            return 0.75
+        else:
+            return 1.0
+
+    def generate_signal(
+        self,
+        ml_confidence: Optional[float] = None,
+        ml_signal: Optional[str] = None,
+        ml_return: Optional[float] = None,
+    ) -> Dict:
         """
-        Generate composite trading signal from all factors
-        
+        Generate composite trading signal from all available factors with symmetric
+        probability weighting (no directional bias when ML direction is absent).
+
         Args:
-            ml_confidence: ML model confidence (0-1)
-        
-        Returns:
-            {
-                'signal': 'BUY' | 'HOLD' | 'SELL',
-                'confidence': 0-100,
-                'explanation': str,
-                'factors': dict,
-                'score_breakdown': dict
-            }
+            ml_confidence: Optional ML confidence score in [0, 1]. Ignored unless a
+                direction (`ml_signal` or `ml_return`) is also provided.
+            ml_signal: Optional ML direction ('BUY', 'HOLD', or 'SELL').
+            ml_return: Optional ML predicted fractional return (e.g. 0.015 for +1.5%).
         """
-        # Get signals from each factor
-        rsi_signal, rsi_conf = self.calculate_rsi_signal()
-        macd_signal, macd_conf = self.calculate_macd_signal()
-        ma_signal, ma_conf = self.calculate_ma_signal()
-        momentum_signal, momentum_conf = self.calculate_momentum_signal()
-        
-        # Weight the signals
-        signal_weights = {
-            'BUY': 0,
-            'HOLD': 0,
-            'SELL': 0
-        }
-        
-        weights = [0.25, 0.25, 0.3, 0.2]  # RSI, MACD, MA, Momentum
-        confidences = [rsi_conf, macd_conf, ma_conf, momentum_conf]
-        signals = [rsi_signal, macd_signal, ma_signal, momentum_signal]
-        
-        for signal, confidence, weight in zip(signals, confidences, weights):
-            signal_weights[signal] += confidence * weight
-        
-        # ML component (20% weight)
-        signal_weights['BUY'] = signal_weights['BUY'] * 0.8 + ml_confidence * 0.2
-        
-        # Determine final signal
-        final_signal = max(signal_weights, key=signal_weights.get)
-        final_confidence = signal_weights[final_signal]
-        
+        # Reset per-call state so repeated calls do not carry stale factors
+        self.signal_factors = {}
+
+        factor_specs = [
+            ('rsi', 0.25, self.calculate_rsi_signal()),
+            ('macd', 0.25, self.calculate_macd_signal()),
+            ('ma', 0.30, self.calculate_ma_signal()),
+            ('momentum', 0.20, self.calculate_momentum_signal()),
+        ]
+
+        signal_votes = {'BUY': 0.0, 'HOLD': 0.0, 'SELL': 0.0}
+        total_weight = 0.0
+
+        for _name, weight, (sig, strength) in factor_specs:
+            if strength <= 0.0:
+                continue  # Exclude unavailable factor rather than diluting silently
+            strength = float(np.clip(strength, 0.0, 1.0))
+            total_weight += weight
+            if sig in ('BUY', 'SELL'):
+                signal_votes[sig] += weight * strength
+                signal_votes['HOLD'] += weight * (1.0 - strength)
+            else:
+                signal_votes['HOLD'] += weight
+
+        # Optional symmetric ML component (only when direction is explicitly known)
+        ml_used = False
+        ml_score_pct = None
+        ml_weight = 0.20
+        resolved_ml_sig = None
+        resolved_ml_conf = None
+
+        if ml_signal and ml_signal.upper() in ('BUY', 'HOLD', 'SELL') and _is_finite(ml_confidence):
+            resolved_ml_sig = ml_signal.upper()
+            resolved_ml_conf = float(np.clip(ml_confidence, 0.0, 1.0))
+        elif _is_finite(ml_return):
+            ret_val = float(ml_return)
+            if ret_val > 0.005:
+                resolved_ml_sig = 'BUY'
+                resolved_ml_conf = min(1.0, max(0.3, abs(ret_val) / 0.03))
+            elif ret_val < -0.005:
+                resolved_ml_sig = 'SELL'
+                resolved_ml_conf = min(1.0, max(0.3, abs(ret_val) / 0.03))
+            else:
+                resolved_ml_sig = 'HOLD'
+                resolved_ml_conf = 0.5
+            if _is_finite(ml_confidence):
+                resolved_ml_conf *= float(np.clip(ml_confidence, 0.0, 1.0))
+
+        if resolved_ml_sig is not None and resolved_ml_conf is not None and resolved_ml_conf > 0:
+            ml_used = True
+            ml_score_pct = round(resolved_ml_conf * 100, 1)
+            total_weight += ml_weight
+            if resolved_ml_sig in ('BUY', 'SELL'):
+                signal_votes[resolved_ml_sig] += ml_weight * resolved_ml_conf
+                signal_votes['HOLD'] += ml_weight * (1.0 - resolved_ml_conf)
+            else:
+                signal_votes['HOLD'] += ml_weight
+            self.signal_factors['ml_forecast'] = {
+                'signal': resolved_ml_sig,
+                'confidence': round(resolved_ml_conf, 3),
+                'predicted_return': round(float(ml_return), 4) if _is_finite(ml_return) else None,
+                'explanation': f"ML model suggests {resolved_ml_sig} ({resolved_ml_conf*100:.1f}% conviction)"
+            }
+
+        if total_weight <= 0.0:
+            signal_probs = {'BUY': 0.0, 'HOLD': 1.0, 'SELL': 0.0}
+            final_signal = 'HOLD'
+            base_confidence = 0.0
+        else:
+            signal_probs = {k: v / total_weight for k, v in signal_votes.items()}
+            # Break BUY/SELL ties neutrally toward HOLD
+            if abs(signal_probs['BUY'] - signal_probs['SELL']) < 1e-9 and signal_probs['BUY'] >= signal_probs['HOLD']:
+                final_signal = 'HOLD'
+            else:
+                final_signal = max(signal_probs, key=signal_probs.get)
+            base_confidence = signal_probs[final_signal]
+
         # Volatility adjustment
         vol_multiplier = self.calculate_volatility_adjusted_confidence()
-        final_confidence = min(1.0, final_confidence * vol_multiplier)
-        
-        # Generate explanation
+        final_confidence = min(1.0, max(0.0, base_confidence * vol_multiplier))
+
         explanation = self._generate_explanation(final_signal, final_confidence)
-        
+
+        active_tech = [
+            self.signal_factors[k]['confidence']
+            for k in ('rsi', 'macd', 'moving_average')
+            if k in self.signal_factors and _is_finite(self.signal_factors[k].get('confidence'))
+            and self.signal_factors[k]['confidence'] > 0
+        ]
+        mom_conf = self.signal_factors.get('momentum', {}).get('confidence', 0.0) or 0.0
+
         return {
             'signal': final_signal,
             'confidence': round(final_confidence * 100, 1),
             'explanation': explanation,
             'factors': self.signal_factors,
             'score_breakdown': {
-                'technical': round(np.mean([rsi_conf, macd_conf, ma_conf]) * 100, 1),
-                'momentum': round(momentum_conf * 100, 1),
-                'ml_forecast': round(ml_confidence * 100, 1),
-                'volatility_adjustment': round(vol_multiplier * 100, 1)
+                'technical': round(float(np.mean(active_tech)) * 100, 1) if active_tech else 0.0,
+                'momentum': round(float(mom_conf) * 100, 1),
+                'ml_forecast': ml_score_pct,
+                'ml_used': ml_used,
+                'volatility_adjustment': round(vol_multiplier * 100, 1),
+                'signal_probabilities': {k: round(v * 100, 1) for k, v in signal_probs.items()},
             },
             'action_recommendation': self._get_action_recommendation(final_signal)
         }
-    
+
     def _generate_explanation(self, signal: str, confidence: float) -> str:
-        """Generate human-readable explanation for the signal."""
-        if signal == 'BUY':
-            return f"Strong buy signal with {confidence*100:.1f}% confidence. Technical indicators show positive momentum and entry opportunity."
-        elif signal == 'SELL':
-            return f"Strong sell signal with {confidence*100:.1f}% confidence. Technical indicators suggest overbought conditions and exit opportunity."
+        """Generate human-readable explanation aligned with confidence level."""
+        pct = confidence * 100
+        if pct >= 70:
+            strength = "Strong"
+        elif pct >= 50:
+            strength = "Moderate"
         else:
-            return f"Hold signal. Market conditions neutral. Waiting for stronger technical confirmation before action."
-    
+            strength = "Weak"
+
+        if signal == 'BUY':
+            return f"{strength} buy signal with {pct:.1f}% confidence based on technical consensus."
+        elif signal == 'SELL':
+            return f"{strength} sell signal with {pct:.1f}% confidence based on technical consensus."
+        else:
+            return f"Hold signal ({pct:.1f}% confidence). Market signals are mixed or neutral; waiting for clearer confirmation."
+
     def _get_action_recommendation(self, signal: str) -> str:
         """Get specific action recommendation."""
         recommendations = {

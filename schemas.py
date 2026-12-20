@@ -63,4 +63,6 @@ class BacktestRequest(BaseModel):
     strategy: str = Field(..., pattern="^(buy_hold|ma_crossover|rsi|custom)$")
     start_date: Optional[str] = None
     end_date: Optional[str] = None
+    commission_pct: Optional[float] = Field(0.001, ge=0, lt=0.1, description="Commission rate per side (e.g. 0.001 = 0.1%)")
+    slippage_pct: Optional[float] = Field(0.0005, ge=0, lt=0.1, description="Slippage rate per side (e.g. 0.0005 = 0.05%)")
     params: Optional[Dict] = Field(default_factory=dict, description="Strategy-specific parameters")

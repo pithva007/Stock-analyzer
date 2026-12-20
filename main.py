@@ -1945,11 +1945,14 @@ async def optimize_portfolio(
             )
         
         # Create optimizer
-        optimizer = PortfolioOptimizer(prices_dict, risk_free_rate=0.06)
-        
-        # Generate comprehensive optimization report
-        report = optimizer.generate_optimization_report(capital=request_data.capital)
-        
+        try:
+            optimizer = PortfolioOptimizer(prices_dict, risk_free_rate=0.06)
+            report = optimizer.generate_optimization_report(capital=request_data.capital)
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+        except RuntimeError as re_err:
+            raise HTTPException(status_code=500, detail=str(re_err))
+
         # Add risk tolerance specific recommendation
         try:
             risk_recommendation = optimizer.optimize_by_risk_tolerance(request_data.risk_tolerance)
@@ -1957,14 +1960,15 @@ async def optimize_portfolio(
         except Exception as e:
             logger.warning(f"Risk-based allocation failed: {e}")
             report['risk_based_allocation'] = None
-        
-        # Add analysis metadata for trust
+
+        # Add analysis metadata using actual aligned return observations
         report['analysis_metadata'] = {
-            'data_points': len(list(prices_dict.values())[0]),
+            'data_points': optimizer.aligned_data_points,
             'period': '1 year',
             'risk_free_rate': '6.0%',
             'method': 'Modern Portfolio Theory (Markowitz)',
             'optimizer': 'Sequential Least Squares Programming (SLSQP)',
+            'frontier_method': 'Deterministic SLSQP minimum-volatility frontier',
             'stocks_analyzed': len(prices_dict),
             'failed_stocks': failed_tickers if failed_tickers else None
         }
@@ -1992,7 +1996,7 @@ async def optimize_portfolio(
             'quality_rating': 'Excellent' if diversity_score > 70 else 'Good' if diversity_score > 50 else 'Fair' if diversity_score > 30 else 'Poor'
         }
         
-        return JSONResponse(report)
+        return JSONResponse(_sanitize_json_value(report))
         
     except HTTPException:
         raise
@@ -2036,30 +2040,45 @@ async def compare_stocks(
             try:
                 stock = yf.Ticker(ticker)
                 hist = stock.history(period="1y")
-                info = stock.info
-                
-                if len(hist) < 10:
+                try:
+                    info = stock.info or {}
+                except Exception:
+                    info = {}
+
+                if hist is None or len(hist) < 10:
                     logger.warning(f"Insufficient data for {ticker}")
                     failed_tickers.append(ticker)
                     continue
-                
-                current_price = float(hist['Close'].iloc[-1]) if len(hist) > 0 else 0
-                
+
+                current_price = float(hist['Close'].iloc[-1])
+                div_rate = info.get('dividendRate')
+                if div_rate is not None and float(div_rate) >= 0 and current_price > 0:
+                    div_yield_pct = round(float(div_rate) / current_price * 100.0, 2)
+                elif info.get('dividendYield') is not None:
+                    div_yield_pct = round(float(info.get('dividendYield')), 2)
+                else:
+                    div_yield_pct = None
+
+                pe_raw = info.get('trailingPE')
+                if pe_raw is None:
+                    pe_raw = info.get('forwardPE')
+                roe_raw = info.get('returnOnEquity')
+
                 stocks_data[ticker] = {
                     'price': current_price,
                     'info': info,
                     'historical': hist,
                     'fundamentals': {
-                        'pe_ratio': float(info.get('trailingPE') or info.get('forwardPE') or 0),
-                        'roe': float((info.get('returnOnEquity') or 0) * 100),
-                        'market_cap': float(info.get('marketCap') or 0),
-                        'eps': float(info.get('trailingEps') or 0),
-                        'pb_ratio': float(info.get('priceToBook') or 0),
-                        'dividend_yield': float((info.get('dividendYield') or 0) * 100)
+                        'pe_ratio': round(float(pe_raw), 2) if pe_raw is not None else None,
+                        'roe': round(float(roe_raw) * 100, 2) if roe_raw is not None else None,
+                        'market_cap': float(info['marketCap']) if info.get('marketCap') is not None else None,
+                        'eps': round(float(info['trailingEps']), 2) if info.get('trailingEps') is not None else None,
+                        'pb_ratio': round(float(info['priceToBook']), 2) if info.get('priceToBook') is not None else None,
+                        'dividend_yield': div_yield_pct,
                     }
                 }
                 logger.info(f"Fetched data for {ticker}: Price={current_price}, PE={stocks_data[ticker]['fundamentals']['pe_ratio']}")
-                
+
             except Exception as e:
                 logger.error(f"Failed to fetch {ticker}: {e}")
                 failed_tickers.append(ticker)
@@ -2076,11 +2095,14 @@ async def compare_stocks(
         # Generate comparison report
         report = comparator.generate_detailed_comparison()
         
-        # Simplify for JSON response
+        # Simplify for JSON response while preserving backward-compatible keys
         result = {
             'tickers': list(stocks_data.keys()),
             'fundamentals': {},
             'risk': {},
+            'growth': report.get('growth', {}).get('growth_metrics', {}),
+            'predictions': report.get('predictions', {}),
+            'overall_ranking': report.get('overall_ranking', []),
             'summary': {},
             'recommended_stock': None,
             'failed_stocks': failed_tickers if failed_tickers else None
@@ -2089,27 +2111,29 @@ async def compare_stocks(
         # Extract fundamentals
         for ticker in stocks_data.keys():
             result['fundamentals'][ticker] = stocks_data[ticker]['fundamentals']
-            result['fundamentals'][ticker]['price'] = stocks_data[ticker]['price']
+            result['fundamentals'][ticker]['price'] = round(stocks_data[ticker]['price'], 2)
         
         # Get risk metrics from report
         if 'risk' in report and 'risk_metrics' in report['risk']:
             for ticker in stocks_data.keys():
                 result['risk'][ticker] = {
-                    'volatility': report['risk']['risk_metrics'].get('Volatility (Annual)', {}).get(ticker, 0),
-                    'sharpe_ratio': report['risk']['risk_metrics'].get('Sharpe Ratio', {}).get(ticker, 0),
-                    'max_drawdown': report['risk']['risk_metrics'].get('Max Drawdown', {}).get(ticker, 0)
+                    'volatility': report['risk']['risk_metrics'].get('Volatility (Annual)', {}).get(ticker),
+                    'beta': report['risk']['risk_metrics'].get('Beta', {}).get(ticker),
+                    'sharpe_ratio': report['risk']['risk_metrics'].get('Sharpe Ratio', {}).get(ticker),
+                    'max_drawdown': report['risk']['risk_metrics'].get('Max Drawdown', {}).get(ticker)
                 }
         
-        # Get overall ranking
+        # Separate best_value (lowest P/E or P/B) from best_performance (1Y price growth / Sharpe)
         if 'overall_ranking' in report and report['overall_ranking']:
             result['recommended_stock'] = report['overall_ranking'][0]['symbol']
             result['summary'] = {
-                'best_value': report['overall_ranking'][0]['symbol'],
-                'best_performance': report['overall_ranking'][0]['symbol'],
+                'best_value': report.get('best_value'),
+                'best_performance': report.get('best_performance'),
+                'overall_top_pick': report['overall_ranking'][0]['symbol'],
                 'overall_score': report['overall_ranking'][0]['overall_score']
             }
         
-        return JSONResponse(result)
+        return JSONResponse(_sanitize_json_value(result))
         
     except HTTPException:
         raise
@@ -2155,8 +2179,10 @@ async def plan_goal(request: GoalPlanningRequest):
         scenarios = planner.compare_scenarios()
         allocation['scenarios'] = scenarios
         
-        return JSONResponse(allocation)
+        return JSONResponse(_sanitize_json_value(allocation))
         
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         logger.error(f"Goal planning error: {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=str(e))
@@ -2261,10 +2287,10 @@ async def get_market_regime(index: str = "^NSEI"):
         try:
             shift_prediction = detector.predict_regime_shift()
             regime_report['shift_prediction'] = shift_prediction
-        except:
-            pass
+        except Exception as shift_exc:
+            logger.warning(f"Market regime shift prediction failed for {index}: {shift_exc}")
         
-        return JSONResponse(regime_report)
+        return JSONResponse(_sanitize_json_value(regime_report))
         
     except HTTPException:
         raise
@@ -2412,45 +2438,58 @@ async def backtest_strategy(
         stock = yf.Ticker(ticker)
         
         # Determine period based on dates or use default
-        if request_data.start_date and request_data.end_date:
-            hist = stock.history(start=request_data.start_date, end=request_data.end_date)
-        else:
-            hist = stock.history(period="2y")  # Default 2 years
-        
-        if len(hist) < 100:
+        try:
+            if request_data.start_date and request_data.end_date:
+                hist = stock.history(start=request_data.start_date, end=request_data.end_date)
+            else:
+                hist = stock.history(period="2y")  # Default 2 years
+        except Exception as exc:
+            logger.warning(f"Backtest data fetch failed for {ticker}: {exc}")
+            raise HTTPException(status_code=503, detail="Market data provider is currently unavailable.")
+
+        if hist is None or len(hist) < 20:
             raise HTTPException(status_code=400, detail="Insufficient historical data for backtesting")
-        
-        # Create backtest engine
-        engine = BacktestEngine(hist, initial_capital=100000)
-        
-        # Run backtest
-        results = engine.generate_backtest_report(
-            strategy=request_data.strategy,
-            params=request_data.params or {}
+
+        # Create backtest engine with realistic transaction costs and slippage
+        engine = BacktestEngine(
+            hist,
+            initial_capital=100000,
+            commission_pct=request_data.commission_pct if request_data.commission_pct is not None else 0.001,
+            slippage_pct=request_data.slippage_pct if request_data.slippage_pct is not None else 0.0005,
+            risk_free_rate=0.06,
         )
-        
+
+        # Run backtest (invalid/unsupported strategies like 'custom' raise ValueError -> 400)
+        try:
+            results = engine.generate_backtest_report(
+                strategy=request_data.strategy,
+                params=request_data.params or {}
+            )
+        except ValueError as ve:
+            raise HTTPException(status_code=400, detail=str(ve))
+
         results['ticker'] = request_data.ticker
-        
+
         # Convert Timestamps to strings for JSON serialization
         if 'equity_curve' in results:
             simplified_curve = []
             curve = results['equity_curve']
             step = max(1, len(curve) // 50)  # Reduce to ~50 points
             for i, point in enumerate(curve):
-                if i % step == 0:
+                if i % step == 0 or i == len(curve) - 1:
                     simplified_curve.append({
                         'date': str(point['date'])[:10] if hasattr(point['date'], '__str__') else str(point['date']),
                         'value': round(point['value'], 2)
                     })
             results['equity_curve'] = simplified_curve
-        
+
         # Convert trade dates
         if 'trades' in results:
             for trade in results['trades']:
                 if 'date' in trade:
                     trade['date'] = str(trade['date'])[:10] if hasattr(trade['date'], '__str__') else str(trade['date'])
-        
-        return JSONResponse(results)
+
+        return JSONResponse(_sanitize_json_value(results))
         
     except HTTPException:
         raise
@@ -2508,44 +2547,57 @@ async def get_trading_signal(request: AnalysisRequest):
         logger.info(f"Trading signal request: {ticker}")
         
         # Fetch data
-        stock = yf.Ticker(ticker)
-        hist = stock.history(period="1y")
-        
-        if len(hist) < 200:
-            raise HTTPException(status_code=400, detail="Insufficient historical data")
-        
-        # Add technical indicators (similar to run_analysis_logic)
+        try:
+            stock = yf.Ticker(ticker)
+            hist = stock.history(period="1y")
+        except Exception as exc:
+            logger.warning(f"Trading signal data fetch failed for {ticker}: {exc}")
+            raise HTTPException(status_code=503, detail="Market data provider is currently unavailable.")
+
+        if hist is None or len(hist) < 200:
+            raise HTTPException(status_code=400, detail="Insufficient historical data (need at least 200 bars)")
+
         df = hist.copy()
-        
-        # RSI
+
+        # RSI (safe against zero loss)
         delta = df['Close'].diff()
-        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+        gain = delta.where(delta > 0, 0).rolling(window=14).mean()
         loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-        rs = gain / loss
-        df['RSI'] = 100 - (100 / (1 + rs))
-        
+        rs = gain / loss.replace(0, np.nan)
+        rsi = 100 - (100 / (1 + rs))
+        rsi = rsi.where(~((loss == 0) & (gain > 0)), 100.0)
+        rsi = rsi.where(~((loss == 0) & (gain == 0)), 50.0)
+        df['RSI'] = rsi
+
         # MACD
         ema_12 = df['Close'].ewm(span=12, adjust=False).mean()
         ema_26 = df['Close'].ewm(span=26, adjust=False).mean()
         df['MACD'] = ema_12 - ema_26
         df['MACD_Signal'] = df['MACD'].ewm(span=9, adjust=False).mean()
-        
+
+        # ATR (14-period) for volatility-adjusted confidence
+        high_low = df['High'] - df['Low']
+        high_close = (df['High'] - df['Close'].shift()).abs()
+        low_close = (df['Low'] - df['Close'].shift()).abs()
+        true_range = pd.concat([high_low, high_close, low_close], axis=1).max(axis=1)
+        df['ATR'] = true_range.rolling(window=14).mean()
+
         # Moving Averages
         df['SMA_10'] = df['Close'].rolling(window=10).mean()
         df['SMA_50'] = df['Close'].rolling(window=50).mean()
         df['SMA_200'] = df['Close'].rolling(window=200).mean()
-        
-        df.dropna(inplace=True)
-        
-        # Create trading signal engine
+
+        df = df.dropna(subset=['Close', 'RSI', 'MACD', 'MACD_Signal', 'SMA_50', 'SMA_200', 'ATR'])
+        if len(df) < 2:
+            raise HTTPException(status_code=400, detail="Insufficient valid indicator history for signal generation")
+
+        # Create trading signal engine (no hardcoded BUY-biased ML confidence)
         signal_engine = TradingSignalEngine(df)
-        
-        # Generate signal
-        signal_result = signal_engine.generate_signal(ml_confidence=0.75)
+        signal_result = signal_engine.generate_signal()
         signal_result['ticker'] = ticker
-        signal_result['current_price'] = float(df['Close'].iloc[-1])
-        
-        return JSONResponse(signal_result)
+        signal_result['current_price'] = round(float(df['Close'].iloc[-1]), 2)
+
+        return JSONResponse(_sanitize_json_value(signal_result))
         
     except HTTPException:
         raise
@@ -2558,8 +2610,9 @@ async def get_trading_signal(request: AnalysisRequest):
 # LIVE SESSION ENDPOINTS
 # =============================================================================
 
-# Initialize live data engine
-live_engine = LiveDataEngine(simulation_mode=True)
+# Initialize live data engine using unified config (simulation_mode=False)
+from analytics.live_data import LIVE_CONFIG
+live_engine = LiveDataEngine(simulation_mode=LIVE_CONFIG["simulation_mode"])
 
 # Store active WebSocket connections
 active_connections: Dict[str, List[WebSocket]] = {}
@@ -2582,62 +2635,67 @@ async def api_market_status():
 @app.get("/api/live/price/{ticker}")
 async def api_live_price(ticker: str):
     """
-    Get current live price for a ticker.
-    Uses the same data source as the main analysis endpoint.
+    Get current live/latest price for a ticker without fabricating bid/ask spreads.
     """
     try:
         # Normalize ticker
         original_ticker = ticker
+        ticker = ticker.strip().upper()
         if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
             ticker = f"{ticker}.NS"
-        
-        # Try to use main.py's fetch_stock_data function
+
         stock, hist = fetch_stock_data(ticker)
-        
+
         if stock is None or hist is None or len(hist) < 1:
-            # Try with BSE
             if ticker.endswith('.NS'):
                 ticker = ticker.replace('.NS', '.BO')
                 stock, hist = fetch_stock_data(ticker)
-        
+
         if stock is None or hist is None or len(hist) < 1:
             raise HTTPException(status_code=404, detail=f"Unable to fetch price for {original_ticker}")
-        
-        info = stock.info or {}
-        
-        # Get current price
+
+        try:
+            info = stock.info or {}
+        except Exception:
+            info = {}
+
         curr_price = float(hist['Close'].iloc[-1])
         prev_close = float(hist['Close'].iloc[-2]) if len(hist) > 1 else curr_price
         open_price = float(hist['Open'].iloc[-1]) if 'Open' in hist.columns else curr_price
         high_price = float(hist['High'].iloc[-1]) if 'High' in hist.columns else curr_price
         low_price = float(hist['Low'].iloc[-1]) if 'Low' in hist.columns else curr_price
         volume = int(hist['Volume'].iloc[-1]) if 'Volume' in hist.columns else 0
-        
+
         change = curr_price - prev_close
         change_pct = (change / prev_close * 100) if prev_close > 0 else 0
-        
-        # Check market status
+
+        # Real bid/ask only when provider supplies positive values (never synthesize +-0.05%)
+        raw_bid = info.get('bid')
+        raw_ask = info.get('ask')
+        bid = round(float(raw_bid), 2) if (raw_bid is not None and float(raw_bid) > 0) else None
+        ask = round(float(raw_ask), 2) if (raw_ask is not None and float(raw_ask) > 0) else None
+
         from analytics.live_data import live_data_engine
         is_open = live_data_engine.is_market_open()
-        
+
         price_data = {
             "ticker": ticker,
             "price": round(curr_price, 2),
             "change": round(change, 2),
             "change_pct": round(change_pct, 2),
             "volume": volume,
-            "timestamp": datetime.now().isoformat(),
-            "bid": round(curr_price * 0.9995, 2),
-            "ask": round(curr_price * 1.0005, 2),
+            "timestamp": live_data_engine.get_current_time().isoformat(),
+            "bid": bid,
+            "ask": ask,
             "high": round(high_price, 2),
             "low": round(low_price, 2),
             "open": round(open_price, 2),
             "prev_close": round(prev_close, 2),
             "is_market_open": is_open
         }
-        
-        return JSONResponse(price_data)
-        
+
+        return JSONResponse(_sanitize_json_value(price_data))
+
     except HTTPException:
         raise
     except Exception as e:
@@ -2646,76 +2704,38 @@ async def api_live_price(ticker: str):
 
 
 @app.get("/api/intraday/indicators/{ticker}")
-async def api_intraday_indicators(ticker: str):
+async def api_intraday_indicators(ticker: str, interval: str = "5m"):
     """
-    Get intraday indicators: VWAP, intraday RSI, volume analysis.
-    Uses daily data to calculate approximate indicators.
+    Get genuine intraday indicators (VWAP, intraday RSI, volume split) using intraday OHLCV bars.
+    Never falls back to daily data.
     """
     try:
+        from analytics.live_data import live_data_engine
+        if interval not in live_data_engine.VALID_INTRADAY_INTERVALS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid interval '{interval}'. Allowed: {', '.join(live_data_engine.VALID_INTRADAY_INTERVALS)}"
+            )
+
+        ticker = ticker.strip().upper()
         if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
             ticker = f"{ticker}.NS"
-        
-        # Fetch data using existing function
-        stock, hist = fetch_stock_data(ticker)
-        
-        if stock is None or hist is None or len(hist) < 20:
-            raise HTTPException(status_code=404, detail=f"Unable to calculate indicators for {ticker}")
-        
-        df = hist.copy()
-        
-        # Calculate indicators from historical data
-        # RSI
-        delta = df['Close'].diff()
-        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
-        loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-        rs = gain / loss
-        df['RSI'] = 100 - (100 / (1 + rs))
-        
-        # VWAP approximation (using Volume-weighted price)
-        typical_price = (df['High'] + df['Low'] + df['Close']) / 3
-        cumulative_tp_vol = (typical_price * df['Volume']).rolling(window=20).sum()
-        cumulative_vol = df['Volume'].rolling(window=20).sum()
-        df['VWAP'] = cumulative_tp_vol / cumulative_vol
-        
-        # Get latest values
-        curr_price = float(df['Close'].iloc[-1])
-        current_vwap = float(df['VWAP'].iloc[-1]) if not pd.isna(df['VWAP'].iloc[-1]) else curr_price
-        current_rsi = float(df['RSI'].iloc[-1]) if not pd.isna(df['RSI'].iloc[-1]) else 50
-        
-        # Volume analysis
-        total_volume = int(df['Volume'].iloc[-20:].sum())
-        up_volume = int(df[df['Close'] > df['Open']]['Volume'].iloc[-20:].sum())
-        down_volume = int(df[df['Close'] <= df['Open']]['Volume'].iloc[-20:].sum())
-        
-        # VWAP spread
-        vwap_spread = ((curr_price - current_vwap) / current_vwap) * 100 if current_vwap > 0 else 0
-        
-        # Momentum
-        momentum = ((df['Close'].iloc[-1] - df['Close'].iloc[-5]) / df['Close'].iloc[-5]) * 100 if len(df) >= 5 else 0
-        
-        from analytics.live_data import live_data_engine
-        
-        indicators = {
-            "ticker": ticker,
-            "vwap": round(current_vwap, 2),
-            "vwap_spread_pct": round(vwap_spread, 2),
-            "intraday_rsi": round(current_rsi, 1),
-            "total_volume": total_volume,
-            "up_volume": up_volume,
-            "down_volume": down_volume,
-            "volume_ratio": round(up_volume / down_volume, 2) if down_volume > 0 else 999,
-            "momentum_5d": round(float(momentum), 2),
-            "current_high": round(float(df['High'].iloc[-1]), 2),
-            "current_low": round(float(df['Low'].iloc[-1]), 2),
-            "current_price": round(curr_price, 2),
-            "price_vs_vwap": "above" if curr_price > current_vwap else "below",
-            "timestamp": datetime.now().isoformat()
-        }
-        
-        return JSONResponse(indicators)
-        
+
+        indicators = await asyncio.to_thread(
+            live_data_engine.calculate_intraday_indicators, ticker, interval
+        )
+        if not indicators:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Genuine intraday ({interval}) data is currently unavailable for {ticker}."
+            )
+
+        return JSONResponse(_sanitize_json_value(indicators))
+
     except HTTPException:
         raise
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         logger.error(f"Intraday indicators error for {ticker}: {e}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -2724,26 +2744,39 @@ async def api_intraday_indicators(ticker: str):
 @app.get("/api/intraday/signals/{ticker}")
 async def api_intraday_signals(ticker: str, interval: str = "5m"):
     """
-    Get intraday trading signals: scalping, swing, volume alerts, support/resistance.
-    Uses daily data for signal generation when intraday data unavailable.
+    Get intraday trading signals from genuine intraday OHLCV bars.
+    Never falls back to daily data.
     """
     try:
+        from analytics.live_data import live_data_engine
+        if interval not in live_data_engine.VALID_INTRADAY_INTERVALS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid interval '{interval}'. Allowed: {', '.join(live_data_engine.VALID_INTRADAY_INTERVALS)}"
+            )
+
+        ticker = ticker.strip().upper()
         if not ticker.endswith('.NS') and not ticker.endswith('.BO'):
             ticker = f"{ticker}.NS"
-        
-        # Fetch data using existing function
-        stock, hist = fetch_stock_data(ticker)
-        
-        if stock is None or hist is None or len(hist) < 20:
-            raise HTTPException(status_code=400, detail="Insufficient data for signals")
-        
-        # Generate signals
+
+        hist = await asyncio.to_thread(live_data_engine.fetch_intraday_ohlcv, ticker, interval)
+        if hist is None or len(hist) < 20:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Insufficient genuine intraday ({interval}) data for {ticker} signals."
+            )
+
         signals = get_intraday_signals(ticker, hist)
-        
-        return JSONResponse(signals)
-        
+        signals["interval"] = interval
+        signals["data_type"] = "intraday"
+        signals["bars_used"] = int(len(hist))
+
+        return JSONResponse(_sanitize_json_value(signals))
+
     except HTTPException:
         raise
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
         logger.error(f"Intraday signals error for {ticker}: {e}")
         raise HTTPException(status_code=500, detail=str(e))

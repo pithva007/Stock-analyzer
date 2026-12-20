@@ -121,27 +121,31 @@ class IntradaySignalEngine:
         if len(self.df) < 10:
             return
         
-        # VWAP
+        # VWAP (safe against zero cumulative volume)
         typical_price = (self.df['High'] + self.df['Low'] + self.df['Close']) / 3
-        self.df['VWAP'] = (typical_price * self.df['Volume']).cumsum() / self.df['Volume'].cumsum()
-        
+        cum_vol = self.df['Volume'].cumsum().replace(0, np.nan)
+        self.df['VWAP'] = (typical_price * self.df['Volume']).cumsum() / cum_vol
+
         # EMA (8 and 21 periods for intraday)
         self.df['EMA_8'] = self.df['Close'].ewm(span=8, adjust=False).mean()
         self.df['EMA_21'] = self.df['Close'].ewm(span=21, adjust=False).mean()
-        
-        # RSI (14 periods)
+
+        # RSI (14 periods, safe against zero loss)
         delta = self.df['Close'].diff()
-        gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+        gain = delta.where(delta > 0, 0).rolling(window=14).mean()
         loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
-        rs = gain / loss
-        self.df['RSI'] = 100 - (100 / (1 + rs))
-        
+        rs = gain / loss.replace(0, np.nan)
+        rsi = 100 - (100 / (1 + rs))
+        rsi = rsi.where(~((loss == 0) & (gain > 0)), 100.0)
+        rsi = rsi.where(~((loss == 0) & (gain == 0)), 50.0)
+        self.df['RSI'] = rsi
+
         # MACD (fast intraday settings)
         ema_8 = self.df['Close'].ewm(span=8, adjust=False).mean()
         ema_17 = self.df['Close'].ewm(span=17, adjust=False).mean()
         self.df['MACD'] = ema_8 - ema_17
         self.df['MACD_Signal'] = self.df['MACD'].ewm(span=9, adjust=False).mean()
-        
+
         # ATR
         high_low = self.df['High'] - self.df['Low']
         high_close = np.abs(self.df['High'] - self.df['Close'].shift())
@@ -149,10 +153,10 @@ class IntradaySignalEngine:
         ranges = pd.concat([high_low, high_close, low_close], axis=1)
         true_range = np.max(ranges, axis=1)
         self.df['ATR'] = true_range.rolling(14).mean()
-        
-        # Volume SMA
+
+        # Volume SMA (safe against zero average volume)
         self.df['Volume_SMA'] = self.df['Volume'].rolling(20).mean()
-        self.df['Volume_Ratio'] = self.df['Volume'] / self.df['Volume_SMA']
+        self.df['Volume_Ratio'] = self.df['Volume'] / self.df['Volume_SMA'].replace(0, np.nan)
         
         # Momentum
         self.df['Momentum_5'] = self.df['Close'].pct_change(5) * 100
@@ -180,36 +184,42 @@ class IntradaySignalEngine:
             current = self.df.iloc[-1]
             prev = self.df.iloc[-2]
             
-            curr_price = current['Close']
-            vwap = current.get('VWAP', curr_price)
-            rsi = current.get('RSI', 50)
-            ema_8 = current.get('EMA_8', curr_price)
-            ema_21 = current.get('EMA_21', curr_price)
-            macd = current.get('MACD', 0)
-            macd_signal = current.get('MACD_Signal', 0)
-            vol_ratio = current.get('Volume_Ratio', 1)
-            atr = current.get('ATR', curr_price * 0.01)
-            
+            curr_price = float(current['Close'])
+            def _num(series, col, default):
+                v = series.get(col, default)
+                return float(v) if (v is not None and pd.notna(v) and np.isfinite(float(v))) else float(default)
+
+            vwap = _num(current, 'VWAP', curr_price)
+            rsi = _num(current, 'RSI', 50.0)
+            ema_8 = _num(current, 'EMA_8', curr_price)
+            ema_21 = _num(current, 'EMA_21', curr_price)
+            macd = _num(current, 'MACD', 0.0)
+            macd_signal = _num(current, 'MACD_Signal', 0.0)
+            vol_ratio = _num(current, 'Volume_Ratio', 1.0)
+            atr = _num(current, 'ATR', curr_price * 0.01)
+
             score = 0
             reasons = []
-            
+
             # VWAP Analysis
-            vwap_diff_pct = ((curr_price - vwap) / vwap) * 100
+            vwap_diff_pct = ((curr_price - vwap) / vwap) * 100 if vwap > 0 else 0.0
             if curr_price > vwap and vwap_diff_pct < 0.5:
                 score += 15
                 reasons.append("Price breaking above VWAP")
             elif curr_price < vwap and vwap_diff_pct > -0.5:
                 score -= 15
                 reasons.append("Price breaking below VWAP")
-            
+
             # EMA Crossover
-            if ema_8 > ema_21 and prev.get('EMA_8', 0) <= prev.get('EMA_21', 0):
+            prev_ema_8 = _num(prev, 'EMA_8', curr_price)
+            prev_ema_21 = _num(prev, 'EMA_21', curr_price)
+            if ema_8 > ema_21 and prev_ema_8 <= prev_ema_21:
                 score += 20
                 reasons.append("Bullish EMA crossover (8/21)")
-            elif ema_8 < ema_21 and prev.get('EMA_8', 0) >= prev.get('EMA_21', 0):
+            elif ema_8 < ema_21 and prev_ema_8 >= prev_ema_21:
                 score -= 20
                 reasons.append("Bearish EMA crossover (8/21)")
-            
+
             # RSI Analysis
             if rsi < 30:
                 score += 15
@@ -217,15 +227,17 @@ class IntradaySignalEngine:
             elif rsi > 70:
                 score -= 15
                 reasons.append(f"RSI overbought ({rsi:.0f})")
-            
+
             # MACD Momentum
-            if macd > macd_signal and prev.get('MACD', 0) <= prev.get('MACD_Signal', 0):
+            prev_macd = _num(prev, 'MACD', 0.0)
+            prev_macd_sig = _num(prev, 'MACD_Signal', 0.0)
+            if macd > macd_signal and prev_macd <= prev_macd_sig:
                 score += 15
                 reasons.append("MACD bullish crossover")
-            elif macd < macd_signal and prev.get('MACD', 0) >= prev.get('MACD_Signal', 0):
+            elif macd < macd_signal and prev_macd >= prev_macd_sig:
                 score -= 15
                 reasons.append("MACD bearish crossover")
-            
+
             # Volume Confirmation
             if vol_ratio > 1.5:
                 if score > 0:
@@ -234,12 +246,12 @@ class IntradaySignalEngine:
                 elif score < 0:
                     score -= 10
                     reasons.append(f"High volume selling ({vol_ratio:.1f}x)")
-            
+
             # Determine signal
             if score >= 30:
                 signal = "BUY"
-                target = curr_price + (atr * 0.5)  # 0.5 ATR target for scalp
-                stop_loss = curr_price - (atr * 0.3)  # 0.3 ATR stop
+                target = curr_price + (atr * 0.5)
+                stop_loss = curr_price - (atr * 0.3)
             elif score <= -30:
                 signal = "SELL"
                 target = curr_price - (atr * 0.5)
@@ -247,11 +259,11 @@ class IntradaySignalEngine:
             else:
                 signal = "HOLD"
                 target = curr_price
-                stop_loss = curr_price - (atr * 0.3)
-            
-            confidence = min(95, max(30, 50 + abs(score)))
+                stop_loss = curr_price
+
+            confidence = min(95.0, max(30.0, 50.0 + abs(score)))
             strength = "strong" if abs(score) >= 50 else "moderate" if abs(score) >= 30 else "weak"
-            risk_reward = abs(target - curr_price) / abs(curr_price - stop_loss) if abs(curr_price - stop_loss) > 0 else 0
+            risk_reward = abs(target - curr_price) / abs(curr_price - stop_loss) if abs(curr_price - stop_loss) > 1e-9 else 0.0
             
             return IntradaySignal(
                 ticker=self.ticker,
@@ -282,37 +294,40 @@ class IntradaySignalEngine:
         try:
             current = self.df.iloc[-1]
             
-            curr_price = current['Close']
-            vwap = current.get('VWAP', curr_price)
-            rsi = current.get('RSI', 50)
-            ema_8 = current.get('EMA_8', curr_price)
-            ema_21 = current.get('EMA_21', curr_price)
-            bb_upper = current.get('BB_Upper', curr_price * 1.02)
-            bb_lower = current.get('BB_Lower', curr_price * 0.98)
-            bb_mid = current.get('BB_Mid', curr_price)
-            momentum_15 = current.get('Momentum_15', 0)
-            atr = current.get('ATR', curr_price * 0.015)
-            vol_ratio = current.get('Volume_Ratio', 1)
-            
+            def _snum(series, col, default):
+                v = series.get(col, default)
+                return float(v) if (v is not None and pd.notna(v) and np.isfinite(float(v))) else float(default)
+
+            curr_price = float(current['Close'])
+            vwap = _snum(current, 'VWAP', curr_price)
+            rsi = _snum(current, 'RSI', 50.0)
+            ema_8 = _snum(current, 'EMA_8', curr_price)
+            ema_21 = _snum(current, 'EMA_21', curr_price)
+            bb_upper = _snum(current, 'BB_Upper', curr_price * 1.02)
+            bb_lower = _snum(current, 'BB_Lower', curr_price * 0.98)
+            momentum_15 = _snum(current, 'Momentum_15', 0.0)
+            atr = _snum(current, 'ATR', curr_price * 0.015)
+            vol_ratio = _snum(current, 'Volume_Ratio', 1.0)
+
             score = 0
             reasons = []
-            
+
             # Trend Analysis
             if ema_8 > ema_21:
                 score += 15
                 reasons.append("Short-term bullish trend (EMA 8 > 21)")
-            else:
+            elif ema_8 < ema_21:
                 score -= 15
                 reasons.append("Short-term bearish trend (EMA 8 < 21)")
-            
+
             # VWAP Position
             if curr_price > vwap:
                 score += 10
                 reasons.append("Trading above VWAP")
-            else:
+            elif curr_price < vwap:
                 score -= 10
                 reasons.append("Trading below VWAP")
-            
+
             # Bollinger Band Analysis
             if curr_price <= bb_lower:
                 score += 15
@@ -320,7 +335,7 @@ class IntradaySignalEngine:
             elif curr_price >= bb_upper:
                 score -= 15
                 reasons.append("Price at upper Bollinger Band (potential pullback)")
-            
+
             # Momentum Analysis
             if momentum_15 > 1:
                 score += 10
@@ -328,28 +343,28 @@ class IntradaySignalEngine:
             elif momentum_15 < -1:
                 score -= 10
                 reasons.append(f"Strong negative momentum ({momentum_15:.1f}%)")
-            
-            # RSI Divergence Check
+
+            # RSI + Momentum confirmation (not a classical swing-point divergence)
             if rsi < 40 and momentum_15 > 0:
                 score += 10
-                reasons.append("Bullish RSI divergence detected")
+                reasons.append("RSI recovering from low zone with positive momentum")
             elif rsi > 60 and momentum_15 < 0:
                 score -= 10
-                reasons.append("Bearish RSI divergence detected")
-            
+                reasons.append("RSI cooling from high zone with negative momentum")
+
             # Volume Trend
             if vol_ratio > 1.3:
                 if score > 0:
                     score += 10
                     reasons.append("Above average volume (bullish)")
-                else:
+                elif score < 0:
                     score -= 10
                     reasons.append("Above average volume (bearish)")
-            
+
             # Determine signal
             if score >= 25:
                 signal = "BUY"
-                target = curr_price + (atr * 1.5)  # 1.5 ATR target for swing
+                target = curr_price + (atr * 1.5)
                 stop_loss = curr_price - (atr * 0.75)
             elif score <= -25:
                 signal = "SELL"
@@ -358,11 +373,11 @@ class IntradaySignalEngine:
             else:
                 signal = "HOLD"
                 target = curr_price
-                stop_loss = curr_price - (atr * 0.5)
-            
-            confidence = min(95, max(30, 50 + abs(score)))
+                stop_loss = curr_price
+
+            confidence = min(95.0, max(30.0, 50.0 + abs(score)))
             strength = "strong" if abs(score) >= 40 else "moderate" if abs(score) >= 25 else "weak"
-            risk_reward = abs(target - curr_price) / abs(curr_price - stop_loss) if abs(curr_price - stop_loss) > 0 else 0
+            risk_reward = abs(target - curr_price) / abs(curr_price - stop_loss) if abs(curr_price - stop_loss) > 1e-9 else 0.0
             
             return IntradaySignal(
                 ticker=self.ticker,
@@ -393,8 +408,12 @@ class IntradaySignalEngine:
         
         try:
             current = self.df.iloc[-1]
-            vol_ratio = current.get('Volume_Ratio', 1)
-            price_change = self.df['Close'].pct_change().iloc[-1] * 100
+            raw_vol_ratio = current.get('Volume_Ratio', np.nan)
+            raw_price_change = self.df['Close'].pct_change().iloc[-1]
+            if pd.isna(raw_vol_ratio) or not np.isfinite(float(raw_vol_ratio)):
+                return None
+            vol_ratio = float(raw_vol_ratio)
+            price_change = float(raw_price_change * 100) if pd.notna(raw_price_change) else 0.0
             
             if vol_ratio > 2.5:
                 alert_type = "spike"
@@ -435,17 +454,21 @@ class IntradaySignalEngine:
             # Get recent highs and lows
             recent_highs = self.df['High'].rolling(5).max().dropna().unique()
             recent_lows = self.df['Low'].rolling(5).min().dropna().unique()
-            
+
             # Filter to levels near current price (within 5%)
-            resistance_levels = sorted([h for h in recent_highs if h > curr_price and h < curr_price * 1.05])[:3]
-            support_levels = sorted([l for l in recent_lows if l < curr_price and l > curr_price * 0.95], reverse=True)[:3]
-            
-            # Add VWAP as support/resistance
-            vwap = self.df['VWAP'].iloc[-1] if 'VWAP' in self.df.columns else curr_price
-            if vwap > curr_price and vwap not in resistance_levels:
-                resistance_levels.insert(0, vwap)
-            elif vwap < curr_price and vwap not in support_levels:
-                support_levels.insert(0, vwap)
+            resistance_candidates = [float(h) for h in recent_highs if curr_price < h < curr_price * 1.05]
+            support_candidates = [float(l) for l in recent_lows if curr_price * 0.95 < l < curr_price]
+
+            # Include VWAP before sorting so nearest_support/resistance are always accurately ordered
+            if 'VWAP' in self.df.columns and pd.notna(self.df['VWAP'].iloc[-1]):
+                vwap = float(self.df['VWAP'].iloc[-1])
+                if vwap > curr_price:
+                    resistance_candidates.append(vwap)
+                elif vwap < curr_price:
+                    support_candidates.append(vwap)
+
+            resistance_levels = sorted(set(round(r, 2) for r in resistance_candidates))[:3]
+            support_levels = sorted(set(round(s, 2) for s in support_candidates), reverse=True)[:3]
             
             # Calculate nearest levels
             nearest_support = support_levels[0] if support_levels else curr_price * 0.98

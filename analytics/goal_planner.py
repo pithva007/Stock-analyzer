@@ -47,14 +47,16 @@ class GoalPlanner:
     def __init__(self, capital: float, investment_horizon: str, risk_tolerance: str):
         """
         Args:
-            capital: Total investment capital
+            capital: Total investment capital (must be positive)
             investment_horizon: 'short_term' (0-2y), 'medium_term' (2-5y), 'long_term' (5y+)
             risk_tolerance: 'low', 'medium', 'high'
         """
-        self.capital = capital
-        self.horizon = investment_horizon.lower()
-        self.risk = risk_tolerance.lower()
-        
+        if capital is None or not np.isfinite(capital) or capital <= 0:
+            raise ValueError("capital must be a positive finite number")
+        self.capital = float(capital)
+        self.horizon = (investment_horizon or 'medium_term').lower()
+        self.risk = (risk_tolerance or 'medium').lower()
+
         # Validate inputs
         if self.horizon not in ['short_term', 'medium_term', 'long_term']:
             self.horizon = 'medium_term'
@@ -118,50 +120,55 @@ class GoalPlanner:
         Args:
             goal_name: Name of the goal (e.g., "House Purchase", "Retirement")
             goal_amount: Target amount needed
-            target_years: Years to achieve goal
-        
-        Returns:
-            {
-                'goal': str,
-                'current_capital': float,
-                'gap': float,
-                'recommended_investment': float,
-                'allocation': dict,
-                'success_probability': float,
-                'action_plan': list
-            }
+            target_years: Years to achieve goal (must be >= 1)
         """
+        if target_years is None or target_years <= 0:
+            raise ValueError("target_years must be greater than 0")
+        if goal_amount is None or not np.isfinite(goal_amount) or goal_amount < 0:
+            raise ValueError("goal_amount must be a non-negative finite number")
+
         allocation = self.get_allocation()
         expected_return = allocation['expected_metrics']['annual_return'] / 100
-        
+        expected_volatility = allocation['expected_metrics']['annual_volatility'] / 100
+
         # Calculate future value with current capital
         future_value = self.capital * (1 + expected_return) ** target_years
-        gap = max(0, goal_amount - future_value)
-        
-        # Calculate monthly SIP needed
+        gap = max(0.0, float(goal_amount) - future_value)
+
+        # Calculate monthly SIP needed (FV of annuity)
         if gap > 0:
-            # Using FV of annuity formula: FV = P * [((1+r)^n - 1) / r]
-            monthly_rate = (1 + expected_return) ** (1/12) - 1
+            monthly_rate = (1 + expected_return) ** (1 / 12) - 1
             months = target_years * 12
-            monthly_sip = gap / (((1 + monthly_rate) ** months - 1) / monthly_rate) if monthly_rate != 0 else gap / months
+            monthly_sip = (
+                gap / (((1 + monthly_rate) ** months - 1) / monthly_rate)
+                if monthly_rate != 0
+                else gap / months
+            )
         else:
-            monthly_sip = 0
-        
-        # Success probability (simplified)
-        success_prob = self._calculate_success_probability(expected_return, gap, monthly_sip, target_years)
-        
-        action_plan = self._generate_action_plan(goal_name, monthly_sip, target_years)
-        
+            monthly_sip = 0.0
+
+        # Monte Carlo probability of reaching goal_amount using portfolio volatility
+        success_prob = self._calculate_success_probability(
+            expected_return=expected_return,
+            goal_amount=float(goal_amount),
+            monthly_sip=monthly_sip,
+            years=int(target_years),
+            expected_volatility=expected_volatility,
+        )
+
+        action_plan = self._generate_action_plan(goal_name, monthly_sip, int(target_years), allocation)
+
         return {
             'goal': goal_name,
             'target_amount': round(goal_amount, 0),
-            'timeline_years': target_years,
+            'timeline_years': int(target_years),
             'current_capital': round(self.capital, 0),
             'expected_value': round(future_value, 0),
             'gap': round(gap, 0),
             'required_monthly_sip': round(monthly_sip, 0),
             'recommended_allocation': allocation['allocation'],
             'annual_return_expected': allocation['expected_metrics']['annual_return'],
+            'annual_volatility_expected': allocation['expected_metrics']['annual_volatility'],
             'success_probability': round(success_prob * 100, 1),
             'action_plan': action_plan,
             'rebalancing_frequency': allocation['rebalancing_frequency']
@@ -198,17 +205,16 @@ class GoalPlanner:
             risk = 'low'
             description = 'Preservation & Income Phase'
         
-        # Create plan with age-adjusted parameters
+        # Temporarily adjust parameters safely with try/finally
         old_horizon = self.horizon
         old_risk = self.risk
-        
-        self.horizon = horizon
-        self.risk = risk
-        
-        allocation = self.get_allocation()
-        
-        self.horizon = old_horizon
-        self.risk = old_risk
+        try:
+            self.horizon = horizon
+            self.risk = risk
+            allocation = self.get_allocation()
+        finally:
+            self.horizon = old_horizon
+            self.risk = old_risk
         
         return {
             'age': age,
@@ -223,13 +229,12 @@ class GoalPlanner:
     
     def compare_scenarios(self) -> Dict:
         """
-        Compare different allocation scenarios.
-        
-        Returns:
-            Comparison of conservative, moderate, aggressive scenarios
+        Compare conservative, moderate, and aggressive allocation scenarios
+        over the planner's configured horizon (with accurate horizon labels).
         """
         scenarios = {}
-        
+        horizon_years = self._get_years()
+
         for scenario_type, (horizon, risk) in [
             ('Conservative', ('short_term', 'low')),
             ('Moderate', ('medium_term', 'medium')),
@@ -237,29 +242,33 @@ class GoalPlanner:
         ]:
             template_key = (horizon, risk)
             allocation = self.ALLOCATION_TEMPLATES.get(template_key)
-            
+
             expected_return = sum(
                 (allocation[asset] / 100) * self.EXPECTED_RETURNS[asset]
                 for asset in allocation
             )
-            
+
             expected_vol = np.sqrt(sum(
                 ((allocation[asset] / 100) ** 2) * (self.VOLATILITY[asset] ** 2)
                 for asset in allocation
             ))
-            
-            future_value = self.capital * (1 + expected_return) ** self._get_years()
-            
+
+            future_value = self.capital * (1 + expected_return) ** horizon_years
+            value_5y = self.capital * (1 + expected_return) ** 5
+
             scenarios[scenario_type] = {
                 'allocation': allocation,
                 'expected_annual_return': round(expected_return * 100, 2),
                 'expected_annual_volatility': round(expected_vol * 100, 2),
-                'expected_value_in_5y': round(future_value, 0),
+                'horizon_years': horizon_years,
+                'expected_value': round(future_value, 0),
+                'expected_value_in_5y': round(value_5y, 0),
                 'profit': round(future_value - self.capital, 0)
             }
-        
+
         return {
             'capital': round(self.capital, 0),
+            'horizon_years': horizon_years,
             'scenarios': scenarios,
             'best_for_returns': 'Aggressive',
             'best_for_safety': 'Conservative',
@@ -316,39 +325,55 @@ class GoalPlanner:
         else:
             return 'Annually'
     
-    def _calculate_success_probability(self, expected_return: float, gap: float, 
-                                       monthly_sip: float, years: int) -> float:
+    def _calculate_success_probability(
+        self,
+        expected_return: float,
+        goal_amount: float,
+        monthly_sip: float,
+        years: int,
+        expected_volatility: float = 0.12,
+        n_simulations: int = 2000,
+    ) -> float:
         """
-        Calculate probability of achieving goal (simplified).
+        Estimate probability of reaching `goal_amount` via year-by-year Monte Carlo
+        simulation using the portfolio's expected return and volatility.
         """
-        if gap <= 0:
-            return 0.95  # High probability if no gap
-        
-        # Simulate 1000 scenarios with ±2 std dev variance
-        np.random.seed(42)
-        scenarios = []
-        
-        for _ in range(1000):
-            # Random annual return (normal distribution)
-            return_var = expected_return + np.random.normal(0, 0.05)
-            
-            # Calculate final value
-            monthly_return = (1 + return_var) ** (1/12) - 1
-            fv = self.capital * (1 + return_var) ** years
-            fv_sip = monthly_sip * (((1 + monthly_return) ** (years * 12) - 1) / monthly_return) if monthly_return != 0 else monthly_sip * years * 12
-            
-            total_fv = fv + fv_sip
-            scenarios.append(total_fv >= (self.capital + gap))
-        
-        return np.mean(scenarios)
-    
-    def _generate_action_plan(self, goal_name: str, monthly_sip: float, years: int) -> List[str]:
+        if goal_amount <= 0:
+            return 1.0
+        if years <= 0:
+            return 1.0 if self.capital >= goal_amount else 0.0
+
+        rng = np.random.default_rng(42)
+        annual_contrib = monthly_sip * 12.0
+        vol = max(0.0, float(expected_volatility))
+
+        # Vectorized year-by-year compounding (log-normal approximate return shock)
+        # Drift adjustment (-0.5 * sigma^2) ensures E[exp(r)] = exp(expected_return)
+        mu_log = np.log1p(expected_return) - 0.5 * (vol ** 2)
+        annual_shocks = rng.normal(loc=mu_log, scale=vol, size=(n_simulations, years))
+        annual_growth = np.exp(annual_shocks)
+
+        wealth = np.full(n_simulations, self.capital, dtype=float)
+        for yr in range(years):
+            # Contribute steadily throughout the year (mid-year approximation)
+            wealth = wealth * annual_growth[:, yr] + annual_contrib * np.sqrt(annual_growth[:, yr])
+
+        return float(np.mean(wealth >= goal_amount))
+
+    def _generate_action_plan(
+        self,
+        goal_name: str,
+        monthly_sip: float,
+        years: int,
+        allocation: Dict = None,
+    ) -> List[str]:
         """Generate action steps."""
+        alloc = (allocation or self.get_allocation())['allocation']
         return [
             f"🎯 Goal: {goal_name}",
             f"💰 Monthly Investment (SIP): ₹{monthly_sip:,.0f}",
             f"⏱️ Investment Duration: {years} years",
-            f"📊 Follow recommended allocation: {self.get_allocation()['allocation']}",
+            f"📊 Follow recommended allocation: {alloc}",
             f"📅 Rebalance your portfolio {self._get_rebalancing_frequency().lower()}",
             "⚠️ Monitor market conditions and adjust if needed",
             "✅ Track progress against goal quarterly"
