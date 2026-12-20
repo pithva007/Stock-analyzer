@@ -527,10 +527,18 @@ def run_analysis_logic(ticker: str, buy_price: float):
                    'OBV_Change', 'Body_Size', 'Upper_Shadow', 'Lower_Shadow']
         
         data_valid = df.dropna()
+
+        # Newly listed stocks: SMA_200 + 30D forward target need ~230 trading days
+        # before any row survives dropna(). Bail out cleanly instead of crashing
+        # model training on an empty/tiny dataset.
+        if len(data_valid) < 60:
+            return {"error": f"Insufficient history for {ticker}: only {len(df)} trading days available. "
+                             f"ML analysis needs at least ~1 year of data — newly listed stocks can't be analyzed yet."}
+
         X = data_valid[features]
         y_7d = data_valid['Target_7D']
         y_30d = data_valid['Target_30D']
-        
+
         # Train/Test Split
         train_size = int(len(X) * 0.85)
         X_train, X_test = X.iloc[:train_size], X.iloc[train_size:]
@@ -1012,7 +1020,7 @@ def run_analysis_logic(ticker: str, buy_price: float):
             logger.warning(f"Failed to prepare history data: {e}")
             history_data = []
 
-        return {
+        result = {
             "ticker": ticker, "current_price": f"₹{curr_price:.2f}", "buy_price": f"₹{buy_price:.2f}",
             "pnl": f"{pnl:+.2f}%", "day_change": day_change,
             "verdict": verdict, "verdict_class": v_cls, "confidence": score,
@@ -1070,7 +1078,7 @@ async def add_disclaimer_header(request: Request, call_next):
 @app.get("/", response_class=HTMLResponse)
 @limiter.limit(GENERAL_RATE_LIMIT)
 async def index(request: Request):
-    return templates.TemplateResponse("index.html", {"request": request})
+    return templates.TemplateResponse(request, "index.html")
 
 @app.get("/disclaimer")
 @limiter.limit(GENERAL_RATE_LIMIT)
@@ -1098,7 +1106,7 @@ async def get_disclaimer(request: Request):
 @limiter.limit(GENERAL_RATE_LIMIT)
 async def analytics_hub(request: Request):
     """Analytics Hub - All advanced features in one place"""
-    return templates.TemplateResponse("analytics.html", {"request": request})
+    return templates.TemplateResponse(request, "analytics.html")
 
 
 # --- CHATBOT REQUEST MODEL ---
@@ -1146,9 +1154,9 @@ async def chat_advisor(
         
         # Process query
         response = chatbot_orchestrator.process_query(
-            user_message=request.message,
-            session_id=request.session_id,
-            user_portfolio=request.user_portfolio
+            user_message=chat_request.message,
+            session_id=chat_request.session_id,
+            user_portfolio=chat_request.user_portfolio
         )
         
         return JSONResponse(response)
@@ -1672,13 +1680,13 @@ async def plan_goal(request: GoalPlanningRequest):
     Returns recommended asset allocation based on horizon and risk tolerance
     """
     try:
-        logger.info(f"Goal planning request: {request.horizon}, {request_data.risk_tolerance}")
+        logger.info(f"Goal planning request: {request.horizon}, {request.risk_tolerance}")
         
         # Create goal planner
         planner = GoalPlanner(
-            capital=request_data.capital,
+            capital=request.capital,
             investment_horizon=request.horizon,
-            risk_tolerance=request_data.risk_tolerance
+            risk_tolerance=request.risk_tolerance
         )
         
         # Get allocation
@@ -1975,7 +1983,7 @@ async def backtest_strategy(
         # Run backtest
         results = engine.generate_backtest_report(
             strategy=request_data.strategy,
-            params=request.params or {}
+            params=request_data.params or {}
         )
         
         results['ticker'] = request_data.ticker

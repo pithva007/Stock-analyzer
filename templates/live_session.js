@@ -298,7 +298,10 @@ class LiveSessionManager {
 
         // Update any elements with matching ticker
         if (livePriceTickerEl && livePriceTickerEl.dataset.ticker === data.ticker) {
-            livePriceTickerEl.querySelector('.price')?.textContent = `₹${data.price.toFixed(2)}`;
+            const tickerPriceEl = livePriceTickerEl.querySelector('.price');
+            if (tickerPriceEl) {
+                tickerPriceEl.textContent = `₹${data.price.toFixed(2)}`;
+            }
         }
 
         // Flash effect for price update

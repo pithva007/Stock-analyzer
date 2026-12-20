@@ -53,42 +53,6 @@ async def get_all_indices(
         raise HTTPException(status_code=500, detail=f"Failed to fetch indices: {str(e)}")
 
 
-@router.get("/{index_key}", summary="Get single index details")
-async def get_index_detail(index_key: str):
-    """
-    Fetch detailed data for a specific index.
-    
-    **Available index keys:**
-    - `NIFTY_50`, `SENSEX`, `NIFTY_BANK`, `NIFTY_IT`, `INDIA_VIX`, etc.
-    
-    **Returns:**
-    - Detailed index data including price, change, 52-week high/low, volume, trend
-    """
-    if index_key not in INDIAN_INDICES:
-        available_keys = list(INDIAN_INDICES.keys())
-        raise HTTPException(
-            status_code=404, 
-            detail=f"Index '{index_key}' not found. Available keys: {', '.join(available_keys[:10])}..."
-        )
-    
-    try:
-        data = indices_analyzer.fetch_index_data(index_key)
-        
-        if not data:
-            raise HTTPException(status_code=500, detail=f"Failed to fetch data for {index_key}")
-        
-        return {
-            "success": True,
-            "data": data
-        }
-    
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f"Error fetching index {index_key}: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Failed to fetch index: {str(e)}")
-
-
 @router.get("/sector/all", summary="Get all sectoral indices grouped by sector")
 async def get_sectoral_indices():
     """
@@ -265,3 +229,39 @@ async def list_available_indices():
         "total_indices": len(indices_list),
         "indices": indices_list
     }
+
+
+@router.get("/{index_key}", summary="Get single index details")
+async def get_index_detail(index_key: str):
+    """
+    Fetch detailed data for a specific index.
+    
+    **Available index keys:**
+    - `NIFTY_50`, `SENSEX`, `NIFTY_BANK`, `NIFTY_IT`, `INDIA_VIX`, etc.
+    
+    **Returns:**
+    - Detailed index data including price, change, 52-week high/low, volume, trend
+    """
+    if index_key not in INDIAN_INDICES:
+        available_keys = list(INDIAN_INDICES.keys())
+        raise HTTPException(
+            status_code=404, 
+            detail=f"Index '{index_key}' not found. Available keys: {', '.join(available_keys[:10])}..."
+        )
+    
+    try:
+        data = indices_analyzer.fetch_index_data(index_key)
+        
+        if not data:
+            raise HTTPException(status_code=500, detail=f"Failed to fetch data for {index_key}")
+        
+        return {
+            "success": True,
+            "data": data
+        }
+    
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error fetching index {index_key}: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Failed to fetch index: {str(e)}")

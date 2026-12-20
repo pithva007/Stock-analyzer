@@ -5,7 +5,7 @@ from sqlalchemy import Column, Integer, String, DateTime, Boolean
 from database import Base
 from datetime import datetime
 
-class User(Base):
+class AuthUser(Base):
     """User model for authentication"""
     __tablename__ = "auth_users"
     
@@ -16,3 +16,7 @@ class User(Base):
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+# Backwards-compatible alias without registering a duplicate SQLAlchemy class name
+User = AuthUser

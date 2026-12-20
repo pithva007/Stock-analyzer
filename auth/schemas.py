@@ -10,11 +10,13 @@ class UserRegister(BaseModel):
     """Schema for user registration"""
     name: str = Field(..., min_length=2, max_length=100, description="Full name of the user")
     email: EmailStr = Field(..., description="Valid email address")
-    password: str = Field(..., min_length=8, max_length=100, description="Password (min 8 characters)")
+    password: str = Field(..., min_length=8, max_length=72, description="Password (min 8 chars, max 72 UTF-8 bytes)")
     
     @validator('password')
     def validate_password_strength(cls, v):
         """Validate password has minimum strength requirements"""
+        if len(v.encode('utf-8')) > 72:
+            raise ValueError('Password must not exceed 72 UTF-8 bytes')
         if len(v) < 8:
             raise ValueError('Password must be at least 8 characters long')
         if not re.search(r'[A-Z]', v):
@@ -28,7 +30,7 @@ class UserRegister(BaseModel):
 class UserLogin(BaseModel):
     """Schema for user login"""
     email: EmailStr
-    password: str
+    password: str = Field(..., max_length=72)
 
 class Token(BaseModel):
     """Schema for JWT token response"""
@@ -60,11 +62,13 @@ class UserUpdate(BaseModel):
 class PasswordChange(BaseModel):
     """Schema for password change"""
     old_password: str
-    new_password: str = Field(..., min_length=8, max_length=100)
+    new_password: str = Field(..., min_length=8, max_length=72)
     
     @validator('new_password')
     def validate_new_password_strength(cls, v):
         """Validate new password has minimum strength requirements"""
+        if len(v.encode('utf-8')) > 72:
+            raise ValueError('Password must not exceed 72 UTF-8 bytes')
         if len(v) < 8:
             raise ValueError('Password must be at least 8 characters long')
         if not re.search(r'[A-Z]', v):

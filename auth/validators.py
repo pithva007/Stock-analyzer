@@ -6,6 +6,9 @@ from typing import Optional, List
 from datetime import datetime, date
 import re
 
+# Supports US tickers (AAPL) and Indian NSE/BSE tickers (RELIANCE.NS, M&M.NS, BAJAJ-AUTO.NS, 3MINDIA.NS)
+TICKER_PATTERN = r'^(?=.*[A-Z])[A-Z0-9][A-Z0-9&-]{0,19}(\.[A-Z]{1,2})?$'
+
 class TickerValidator(BaseModel):
     """Validator for stock ticker symbols"""
     ticker: str = Field(..., description="Stock ticker symbol")
@@ -13,15 +16,15 @@ class TickerValidator(BaseModel):
     @validator('ticker')
     def validate_ticker_format(cls, v):
         """
-        Validate ticker format: 1-5 uppercase letters, optional .XX suffix
-        Example: AAPL, RELIANCE.NS, TCS.BO
+        Validate ticker format: 1-20 uppercase alphanumeric/&- chars with at least
+        one letter, optional .XX exchange suffix (e.g., AAPL, RELIANCE.NS, TCS.BO)
         """
         v = v.strip().upper()
-        pattern = r'^[A-Z]{1,5}(\.[A-Z]{1,2})?$'
-        if not re.match(pattern, v):
+        if not re.match(TICKER_PATTERN, v):
             raise ValueError(
-                'Invalid ticker format. Must be 1-5 uppercase letters, '
-                'optionally followed by .XX (e.g., AAPL, RELIANCE.NS)'
+                'Invalid ticker format. Must be 1-20 uppercase alphanumeric characters '
+                '(& and - allowed, at least one letter), optionally followed by .XX '
+                '(e.g., AAPL, RELIANCE.NS)'
             )
         return v
 
@@ -94,11 +97,8 @@ class StockAnalysisRequest(BaseModel):
     def validate_ticker(cls, v):
         """Validate ticker format"""
         v = v.strip().upper()
-        pattern = r'^[A-Z]{1,5}(\.[A-Z]{1,2})?$'
-        if not re.match(pattern, v):
-            raise ValueError(
-                'Invalid ticker format. Must be 1-5 uppercase letters'
-            )
+        if not re.match(TICKER_PATTERN, v):
+            raise ValueError('Invalid ticker format')
         return v
     
     @validator('end_date')
@@ -127,14 +127,11 @@ class PortfolioOptimizationRequestValidated(BaseModel):
     @validator('tickers')
     def validate_tickers(cls, v):
         """Validate each ticker in the list"""
-        pattern = r'^[A-Z]{1,5}(\.[A-Z]{1,2})?$'
         validated_tickers = []
         for ticker in v:
             ticker = ticker.strip().upper()
-            if not re.match(pattern, ticker):
-                raise ValueError(
-                    f'Invalid ticker format: {ticker}. Must be 1-5 uppercase letters'
-                )
+            if not re.match(TICKER_PATTERN, ticker):
+                raise ValueError(f'Invalid ticker format: {ticker}')
             validated_tickers.append(ticker)
         
         # Check for duplicates
@@ -164,8 +161,7 @@ class BacktestRequestValidated(BaseModel):
     def validate_ticker(cls, v):
         """Validate ticker format"""
         v = v.strip().upper()
-        pattern = r'^[A-Z]{1,5}(\.[A-Z]{1,2})?$'
-        if not re.match(pattern, v):
+        if not re.match(TICKER_PATTERN, v):
             raise ValueError('Invalid ticker format')
         return v
     

@@ -1164,15 +1164,17 @@
 
                     if (response.ok) {
                         const data = await response.json();
-                        const currentPrice = parseFloat(data.current_price.replace('₹', ''));
-                        stock.current = currentPrice * stock.qty;
+                        const currentPrice = parseFloat(String(data.current_price).replace(/[₹,\s]/g, ''));
+                        if (Number.isFinite(currentPrice)) {
+                            stock.current = currentPrice * stock.qty;
+                        }
                     }
                 } catch (error) {
                     console.error(`Failed to refresh ${stock.symbol}:`, error);
                 }
             }
 
-            updateDashboard();
+            updateDashboardProgressive();
             showToast('Prices refreshed successfully', 'success');
         }
 

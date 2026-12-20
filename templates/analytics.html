@@ -555,8 +555,18 @@
             document.getElementById(tabId).classList.add('active');
         }
 
-        function showLoading(id) { document.getElementById(id + '-loading').classList.add('show'); document.getElementById(id + '-result').style.display = 'none'; }
-        function hideLoading(id) { document.getElementById(id + '-loading').classList.remove('show'); document.getElementById(id + '-result').style.display = 'block'; }
+        function showLoading(id) {
+            const loadingEl = document.getElementById(id + '-loading');
+            const resultEl = document.getElementById(id + '-result');
+            if (loadingEl) loadingEl.classList.add('show');
+            if (resultEl) resultEl.style.display = 'none';
+        }
+        function hideLoading(id) {
+            const loadingEl = document.getElementById(id + '-loading');
+            const resultEl = document.getElementById(id + '-result');
+            if (loadingEl) loadingEl.classList.remove('show');
+            if (resultEl) resultEl.style.display = 'block';
+        }
 
         async function optimizePortfolio() {
             const tickersInput = document.getElementById('opt-tickers').value;

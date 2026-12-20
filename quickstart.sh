@@ -22,7 +22,7 @@ echo -e "${BLUE}📋 Checking Python version...${NC}"
 python_version=$(python3 --version 2>&1 | grep -oE '[0-9]+\.[0-9]+')
 echo "   Found Python $python_version"
 
-if [[ $(echo "$python_version < 3.9" | bc -l) -eq 1 ]]; then
+if ! python3 -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)'; then
     echo -e "${RED}❌ Python 3.9+ required. Current: $python_version${NC}"
     exit 1
 fi
